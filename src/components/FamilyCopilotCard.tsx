@@ -9,7 +9,7 @@ import { MessageSquare, Send } from "lucide-react";
 import {
   getErrorMessage,
   isAbortError,
-  readJsonSafely,
+  requestCopilotReply,
 } from "@/lib/ui/vayuClient";
 import type {
   AqiContextInput,
@@ -78,35 +78,17 @@ export function FamilyCopilotCard({
     inputRef.current?.focus();
 
     try {
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          mode: "copilot",
-          message: trimmed,
-          ...sharedContext,
-        }),
-      });
-
-      const data = await readJsonSafely<{ reply?: string; error?: string }>(
-        response
+      const replyText = await requestCopilotReply(
+        { mode: "copilot", message: trimmed, ...sharedContext },
+        controller.signal
       );
       if (controller.signal.aborted) return;
-      const replyText = data?.reply;
-      if (!response.ok || !replyText) {
-        throw new Error(data?.error ?? "Copilot could not answer right now.");
-      }
 
       msgSeqRef.current += 1;
       const assistantId = `assistant-${msgSeqRef.current}`;
       setMessages((prev) => [
         ...prev,
-        {
-          id: assistantId,
-          sender: "assistant",
-          text: replyText,
-        },
+        { id: assistantId, sender: "assistant", text: replyText },
       ]);
     } catch (err) {
       if (isAbortError(err, controller.signal)) return;
@@ -139,8 +121,11 @@ export function FamilyCopilotCard({
         profile.
       </p>
 
-      {/* Starter Question Chips */}
-      <div className="mt-3 flex flex-wrap gap-1.5">
+      <div
+        role="group"
+        aria-label="Starter questions"
+        className="mt-3 flex flex-wrap gap-1.5"
+      >
         {STARTER_QUESTIONS.map((q) => (
           <button
             key={q}
@@ -154,7 +139,6 @@ export function FamilyCopilotCard({
         ))}
       </div>
 
-      {/* Messages Thread */}
       <div
         aria-live="polite"
         className="mt-4 flex-1 space-y-3 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3.5 min-h-48 max-h-72"
@@ -186,14 +170,14 @@ export function FamilyCopilotCard({
             VayuPariwar is thinking...
           </p>
         )}
-        {chatError && (
-          <p role="alert" className="text-xs font-medium text-red-800">
-            {chatError}
-          </p>
-        )}
       </div>
 
-      {/* Chat Input Form */}
+      {chatError && (
+        <p role="alert" className="mt-2 text-xs font-medium text-red-800">
+          {chatError}
+        </p>
+      )}
+
       <form onSubmit={handleSubmit} className="mt-3 flex flex-col gap-1.5">
         <div className="flex gap-2">
           <label htmlFor="copilot-input" className="sr-only">

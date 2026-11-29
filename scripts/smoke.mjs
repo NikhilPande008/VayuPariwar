@@ -1,7 +1,7 @@
 /**
  * Live deployment / local production smoke test for VayuPariwar.
- * Verifies security headers on GET /, truthful live AQI payload on GET /api/aqi?city=Pune,
- * and strict 400 validation on GET /api/aqi?city=.
+ * Verifies security headers on GET /, truthful live AqiApiResponse schema on GET /api/aqi?city=Pune,
+ * and typed HTTP 400 VALIDATION_ERROR envelope on GET /api/aqi?city=.
  */
 
 const DEFAULT_SMOKE_URL = "https://vayupariwar-65216244490.asia-south1.run.app";
@@ -49,29 +49,24 @@ async function runSmokeTests() {
     `GET / expected x-frame-options: DENY, got "${xFrame}"`
   );
 
-  assert(
-    Boolean(rootRes.headers.get("referrer-policy")),
-    "GET / missing referrer-policy header"
-  );
-  assert(
-    Boolean(rootRes.headers.get("content-security-policy")),
-    "GET / missing content-security-policy header"
-  );
-  assert(
-    Boolean(rootRes.headers.get("strict-transport-security")),
-    "GET / missing strict-transport-security header"
-  );
-  assert(
-    Boolean(rootRes.headers.get("permissions-policy")),
-    "GET / missing permissions-policy header"
-  );
+  for (const headerName of [
+    "referrer-policy",
+    "content-security-policy",
+    "strict-transport-security",
+    "permissions-policy",
+  ]) {
+    assert(
+      Boolean(rootRes.headers.get(headerName)),
+      `GET / missing ${headerName} header`
+    );
+  }
   assert(
     !rootRes.headers.has("x-powered-by"),
     `GET / must not expose x-powered-by header (got "${rootRes.headers.get("x-powered-by")}")`
   );
   process.stdout.write("[smoke] PASS 1/3: GET / security headers verified\n");
 
-  // 2. GET /api/aqi?city=Pune — HTTP 200 + cache-control: no-store + valid JSON payload
+  // 2. GET /api/aqi?city=Pune — HTTP 200 + cache-control: no-store + strict AqiApiResponse contract
   const aqiRes = await fetchWithTimeout(`${BASE_URL}/api/aqi?city=Pune`);
   assert(
     aqiRes.status === 200,
@@ -85,33 +80,35 @@ async function runSmokeTests() {
   );
 
   const aqiData = await aqiRes.json();
-  const hasNaqi =
-    typeof aqiData?.naqi === "number" ||
-    typeof aqiData?.naqi?.aqi === "number";
-  const category = aqiData?.category ?? aqiData?.naqi?.category;
-  const stationName = aqiData?.stationName;
-  const hourlyForecast = aqiData?.hourlyForecast ?? aqiData?.hourly;
-
-  assert(hasNaqi, "GET /api/aqi?city=Pune missing numeric naqi field");
   assert(
-    typeof category === "string" && category.length > 0,
-    "GET /api/aqi?city=Pune missing category field"
+    typeof aqiData?.naqi?.aqi === "number",
+    "GET /api/aqi?city=Pune missing numeric naqi.aqi field"
   );
   assert(
-    typeof stationName === "string" && stationName.length > 0,
+    typeof aqiData?.naqi?.category === "string" &&
+      aqiData.naqi.category.length > 0,
+    "GET /api/aqi?city=Pune missing naqi.category field"
+  );
+  assert(
+    typeof aqiData?.stationName === "string" && aqiData.stationName.length > 0,
     "GET /api/aqi?city=Pune missing stationName field"
   );
   assert(
-    Array.isArray(hourlyForecast) && hourlyForecast.length > 0,
-    "GET /api/aqi?city=Pune missing hourlyForecast / hourly array"
+    Array.isArray(aqiData?.hourly) && aqiData.hourly.length > 0,
+    "GET /api/aqi?city=Pune missing hourly forecast array"
   );
-  process.stdout.write("[smoke] PASS 2/3: GET /api/aqi?city=Pune payload verified\n");
+  process.stdout.write("[smoke] PASS 2/3: GET /api/aqi?city=Pune contract verified\n");
 
   // 3. GET /api/aqi?city= — HTTP 400 validation error
   const invalidRes = await fetchWithTimeout(`${BASE_URL}/api/aqi?city=`);
   assert(
     invalidRes.status === 400,
     `GET /api/aqi?city= expected status 400, got ${invalidRes.status}`
+  );
+  const invalidBody = await invalidRes.json();
+  assert(
+    typeof invalidBody?.error === "string" && invalidBody.error.length > 0,
+    "GET /api/aqi?city= expected structured error message"
   );
   process.stdout.write("[smoke] PASS 3/3: GET /api/aqi?city= validation 400 verified\n");
 

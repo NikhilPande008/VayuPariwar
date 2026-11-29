@@ -3,7 +3,11 @@
  * and resilient fetch helpers supporting useVayuPariwar and UI cards.
  */
 
-import type { AqiContextInput } from "@/lib/validation/schemas";
+import type {
+  AqiContextInput,
+  BriefingRequestInput,
+  ChatRequestInput,
+} from "@/lib/validation/schemas";
 import type {
   AqiApiResponse,
   FamilyPlanResponse,
@@ -128,6 +132,40 @@ export async function requestFamilyPlan(
     );
   }
   return json;
+}
+
+export async function requestBriefing(
+  payload: BriefingRequestInput,
+  signal?: AbortSignal
+): Promise<string> {
+  const res = await fetch("/api/briefing", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    signal,
+    body: JSON.stringify(payload),
+  });
+  const data = await readJsonSafely<{ message?: string; error?: string }>(res);
+  if (!res.ok || !data?.message) {
+    throw new Error(data?.error ?? "Unable to generate WhatsApp briefing.");
+  }
+  return data.message;
+}
+
+export async function requestCopilotReply(
+  payload: ChatRequestInput,
+  signal?: AbortSignal
+): Promise<string> {
+  const res = await fetch("/api/chat", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    signal,
+    body: JSON.stringify(payload),
+  });
+  const data = await readJsonSafely<{ reply?: string; error?: string }>(res);
+  if (!res.ok || !data?.reply) {
+    throw new Error(data?.error ?? "Copilot could not answer right now.");
+  }
+  return data.reply;
 }
 
 export function getNextTabIndex(

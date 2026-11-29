@@ -1,0 +1,427 @@
+openapi: 3.1.0
+info:
+  title: VayuPariwar HTTP API
+  version: 1.1.0
+  description: >
+    Server-side HTTP contract for VayuPariwar (PromptWars Challenge 06: Urban Air Quality Assistant).
+    All endpoints enforce `Cache-Control: no-store, max-age=0`, Zod validation, IP rate limiting,
+    and standardized `{ error, code, details? }` error envelopes.
+servers:
+  - url: https://vayupariwar-65216244490.asia-south1.run.app
+    description: Production Google Cloud Run (asia-south1)
+  - url: http://localhost:3000
+    description: Local development server
+
+paths:
+  /api/aqi:
+    get:
+      summary: Fetch live Indian CPCB/WAQI station readings, 24h forecast, NAQI, and Safe Window
+      parameters:
+        - name: city
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 60
+          description: Supported Indian city slug/name (e.g. `delhi`, `pune`) or custom label when `lat` & `lon` are supplied.
+        - name: lat
+          in: query
+          required: false
+          schema:
+            type: number
+            minimum: -90
+            maximum: 90
+        - name: lon
+          in: query
+          required: false
+          schema:
+            type: number
+            minimum: -180
+            maximum: 180
+      responses:
+        "200":
+          description: Verified live AQI response (15-min coordinate-rounded server TTL cache)
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store, max-age=0
+            X-Cache:
+              schema:
+                type: string
+                enum: [HIT, MISS]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AqiApiResponse"
+        "400":
+          description: Invalid query parameters or unknown city without coordinates
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "429":
+          description: IP rate limit exceeded (60 requests/min/IP)
+          headers:
+            Retry-After:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: Upstream CPCB/WAQI and/or Open-Meteo unavailable (zero fabricated AQI data)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /api/plan:
+    post:
+      summary: Generate cached Safe-Window Family Plan & Home Shield indoor air hacks
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlanRequest"
+      responses:
+        "200":
+          description: Schema-validated family plan (30-min normalized server TTL cache)
+          headers:
+            X-Cache:
+              schema:
+                type: string
+                enum: [HIT, MISS]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FamilyPlanResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamAiError"
+        "503":
+          $ref: "#/components/responses/AiNotConfigured"
+        "504":
+          $ref: "#/components/responses/AiTimeout"
+
+  /api/briefing:
+    post:
+      summary: Generate English or Hindi (Devanagari) WhatsApp family briefing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BriefingRequest"
+      responses:
+        "200":
+          description: WhatsApp-ready family briefing
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BriefingResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamAiError"
+        "503":
+          $ref: "#/components/responses/AiNotConfigured"
+        "504":
+          $ref: "#/components/responses/AiTimeout"
+
+  /api/chat:
+    post:
+      summary: Sanitized Family Air Copilot Q&A and SmogShift impact explainer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatRequest"
+      responses:
+        "200":
+          description: Grounded Copilot reply
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamAiError"
+        "503":
+          $ref: "#/components/responses/AiNotConfigured"
+        "504":
+          $ref: "#/components/responses/AiTimeout"
+
+components:
+  responses:
+    BadRequest:
+      description: Malformed JSON or Zod schema validation failure
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    PayloadTooLarge:
+      description: Request JSON body exceeds 16 KB limit
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    RateLimited:
+      description: Shared AI IP rate limit (20 req/min/IP) or upstream Gemini 429
+      headers:
+        Retry-After:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    UpstreamAiError:
+      description: Upstream Gemini generation or schema validation error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    AiNotConfigured:
+      description: Server GEMINI_API_KEY is not configured
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    AiTimeout:
+      description: Gemini request exceeded 15-second server timeout
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+
+  schemas:
+    ApiError:
+      type: object
+      required: [error, code]
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+          enum:
+            - VALIDATION_ERROR
+            - INVALID_JSON
+            - UNKNOWN_CITY
+            - PAYLOAD_TOO_LARGE
+            - RATE_LIMIT_EXCEEDED
+            - AQI_SOURCES_UNAVAILABLE
+            - FORECAST_UNAVAILABLE
+            - NO_VALID_POLLUTANTS
+            - AQI_INTERNAL_ERROR
+            - AI_NOT_CONFIGURED
+            - AI_RATE_LIMITED
+            - AI_TIMEOUT
+            - AI_INVALID_RESPONSE
+            - AI_GENERATION_FAILED
+        details:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+
+    NaqiCategory:
+      type: string
+      enum: [Good, Satisfactory, Moderate, Poor, Very Poor, Severe]
+
+    PollutantKey:
+      type: string
+      enum: [pm25, pm10, no2, o3, co]
+
+    CommuteMode:
+      type: string
+      enum: [solo_car, two_wheeler, carpool, metro_bus, wfh]
+
+    TimeWindow:
+      type: object
+      required: [startHour, endHour, label, avgPm25]
+      properties:
+        startHour: { type: integer, minimum: 0, maximum: 23 }
+        endHour: { type: integer, minimum: 0, maximum: 23 }
+        label: { type: string, minLength: 1, maxLength: 60 }
+        avgPm25: { type: number, minimum: 0, maximum: 2000 }
+
+    AqiApiResponse:
+      type: object
+      required:
+        [city, lat, lon, stationName, measuredAt, sourceType, sourceLabel, pollutants, naqi, hourly, safeWindow]
+      properties:
+        city: { type: string }
+        lat: { type: number }
+        lon: { type: number }
+        stationName: { type: string }
+        measuredAt: { type: string, format: date-time }
+        sourceType: { type: string, enum: [cpcb_waqi, fallback_model] }
+        sourceLabel: { type: string }
+        pollutants:
+          type: object
+          properties:
+            pm25: { type: [number, "null"] }
+            pm10: { type: [number, "null"] }
+            no2: { type: [number, "null"] }
+            o3: { type: [number, "null"] }
+            co: { type: [number, "null"] }
+        naqi:
+          type: object
+          required: [aqi, category, primaryPollutant, subIndices, dataCompleteness]
+          properties:
+            aqi: { type: integer, minimum: 0, maximum: 500 }
+            category: { $ref: "#/components/schemas/NaqiCategory" }
+            primaryPollutant: { $ref: "#/components/schemas/PollutantKey" }
+            subIndices: { type: object, additionalProperties: { type: number } }
+            dataCompleteness: { type: string, enum: [complete, partial] }
+        hourly:
+          type: array
+          items:
+            type: object
+            required: [time, hour, pm25]
+            properties:
+              time: { type: string }
+              hour: { type: integer, minimum: 0, maximum: 23 }
+              pm25: { type: number }
+              pm10: { type: number }
+        safeWindow:
+          type: object
+          required: [bestWindow, peakWindow, reductionPercent]
+          properties:
+            bestWindow: { $ref: "#/components/schemas/TimeWindow" }
+            peakWindow: { $ref: "#/components/schemas/TimeWindow" }
+            reductionPercent: { type: number, minimum: 0, maximum: 100 }
+
+    AqiContextInput:
+      type: object
+      required:
+        [city, stationName, measuredAt, sourceType, aqi, category, primaryPollutant, bestWindow, peakWindow, reductionPercent]
+      properties:
+        city: { type: string, maxLength: 60 }
+        stationName: { type: string, maxLength: 160 }
+        measuredAt: { type: string, maxLength: 64 }
+        sourceType: { type: string, enum: [cpcb_waqi, fallback_model] }
+        aqi: { type: number, minimum: 0, maximum: 500 }
+        category: { $ref: "#/components/schemas/NaqiCategory" }
+        primaryPollutant: { $ref: "#/components/schemas/PollutantKey" }
+        pm25: { type: [number, "null"] }
+        pm10: { type: [number, "null"] }
+        bestWindow: { $ref: "#/components/schemas/TimeWindow" }
+        peakWindow: { $ref: "#/components/schemas/TimeWindow" }
+        reductionPercent: { type: number, minimum: 0, maximum: 100 }
+
+    HouseholdProfile:
+      type: object
+      required: [commuteMode, hasHepaPurifier, kitchenSetup, flatExposure]
+      properties:
+        members:
+          type: array
+          maxItems: 5
+          items:
+            type: string
+            enum: [commuter, child, senior, respiratory_sensitive, general_adult]
+        commuteMode: { $ref: "#/components/schemas/CommuteMode" }
+        hasHepaPurifier: { type: boolean }
+        kitchenSetup: { type: string, enum: [gas_with_chimney, gas_no_chimney, induction] }
+        flatExposure: { type: string, enum: [roadside_low, high_rise] }
+
+    SmogShiftSummary:
+      type: object
+      required:
+        [pm25ReductionPercent, co2AvoidedKgPerDay, selectedCommute, shiftToSafeWindow, indoorHabits, personalProtection]
+      properties:
+        pm25ReductionPercent: { type: number, minimum: 0, maximum: 100 }
+        co2AvoidedKgPerDay: { type: number, minimum: 0, maximum: 100 }
+        selectedCommute: { $ref: "#/components/schemas/CommuteMode" }
+        shiftToSafeWindow: { type: boolean }
+        indoorHabits: { type: boolean }
+        personalProtection: { type: boolean }
+
+    PlanRequest:
+      type: object
+      required: [aqiContext, profile]
+      properties:
+        aqiContext: { $ref: "#/components/schemas/AqiContextInput" }
+        profile: { $ref: "#/components/schemas/HouseholdProfile" }
+        smogShift: { $ref: "#/components/schemas/SmogShiftSummary" }
+
+    BriefingRequest:
+      type: object
+      required: [language, aqiContext, profile]
+      properties:
+        language: { type: string, enum: [en, hi] }
+        aqiContext: { $ref: "#/components/schemas/AqiContextInput" }
+        profile: { $ref: "#/components/schemas/HouseholdProfile" }
+        smogShift: { $ref: "#/components/schemas/SmogShiftSummary" }
+
+    ChatRequest:
+      type: object
+      required: [message, aqiContext, profile]
+      properties:
+        message: { type: string, minLength: 1, maxLength: 300 }
+        mode: { type: string, enum: [copilot, smogshift_explain], default: copilot }
+        aqiContext: { $ref: "#/components/schemas/AqiContextInput" }
+        profile: { $ref: "#/components/schemas/HouseholdProfile" }
+        smogShift: { $ref: "#/components/schemas/SmogShiftSummary" }
+
+    FamilyPlanResponse:
+      type: object
+      required: [headline, memberPlans, homeShieldHacks, impactSummary]
+      properties:
+        headline: { type: string }
+        memberPlans:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [role, morning, afternoon, evening]
+            properties:
+              role: { type: string }
+              morning: { type: string }
+              afternoon: { type: string }
+              evening: { type: string }
+        homeShieldHacks:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [title, action, costTier, whyItWorks]
+            properties:
+              title: { type: string }
+              action: { type: string }
+              costTier: { type: string, enum: [Zero-Cost, Low-Cost, Device] }
+              whyItWorks: { type: string }
+        impactSummary: { type: string }
+
+    BriefingResponse:
+      type: object
+      required: [language, message]
+      properties:
+        language: { type: string, enum: [en, hi] }
+        message: { type: string }
+
+    ChatResponse:
+      type: object
+      required: [reply]
+      properties:
+        reply: { type: string }

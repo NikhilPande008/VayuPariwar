@@ -1,15 +1,16 @@
 /**
  * WhatsApp-ready English / Hindi family briefing generator card with clipboard fallback
- * and polite aria-live status announcements.
+ * and non-conflicting ARIA alert and polite status announcements.
  */
 "use client";
 
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, RefreshCw, Share2 } from "lucide-react";
+import { copyTextToClipboard } from "@/lib/ui/clipboard";
 import {
   getErrorMessage,
   isAbortError,
-  readJsonSafely,
+  requestBriefing,
 } from "@/lib/ui/vayuClient";
 import type {
   AqiContextInput,
@@ -24,23 +25,6 @@ interface WhatsAppBriefingCardProps {
     profile: HouseholdProfile;
     smogShift: SmogShiftSummaryInput;
   };
-}
-
-function fallbackCopyText(text: string): boolean {
-  if (typeof document === "undefined") return false;
-  const el = document.createElement("textarea");
-  el.value = text;
-  el.setAttribute("readonly", "");
-  el.style.cssText = "position:fixed;opacity:0";
-  document.body.appendChild(el);
-  el.select();
-  try {
-    return document.execCommand("copy");
-  } catch {
-    return false;
-  } finally {
-    document.body.removeChild(el);
-  }
 }
 
 export function WhatsAppBriefingCard({
@@ -60,9 +44,7 @@ export function WhatsAppBriefingCard({
   useEffect(
     () => () => {
       abortRef.current?.abort();
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current);
-      }
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
     },
     []
   );
@@ -71,45 +53,38 @@ export function WhatsAppBriefingCard({
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
-
     setBriefingLoading(true);
     setBriefingError(null);
     setCopied(false);
 
     try {
-      const response = await fetch("/api/briefing", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          language: lang,
-          ...sharedContext,
-        }),
-      });
-
-      const data = await readJsonSafely<{
-        message?: string;
-        error?: string;
-      }>(response);
+      const message = await requestBriefing(
+        { language: lang, ...sharedContext },
+        controller.signal
+      );
       if (controller.signal.aborted) return;
-      if (!response.ok || !data?.message) {
-        throw new Error(
-          data?.error ?? "Unable to generate WhatsApp briefing."
-        );
-      }
       setBriefingLang(lang);
-      setBriefingText(data.message);
+      setBriefingText(message);
     } catch (err) {
       if (isAbortError(err, controller.signal)) return;
-      setBriefingError(
-        getErrorMessage(err, "Failed to generate family briefing.")
-      );
+      setBriefingError(getErrorMessage(err, "Failed to generate family briefing."));
     } finally {
       if (!controller.signal.aborted) setBriefingLoading(false);
     }
   };
 
-  const announceCopied = () => {
+  const handleCopy = async () => {
+    if (!briefingText) return;
+    setBriefingError(null);
+    const ok = await copyTextToClipboard(briefingText);
+    if (!ok) {
+      setCopyStatusMessage(
+        "Unable to copy automatically. Please select and copy the text."
+      );
+      setBriefingError("Clipboard access was blocked by your browser.");
+      return;
+    }
+
     if (copyTimerRef.current !== null) {
       clearTimeout(copyTimerRef.current);
     }
@@ -120,28 +95,6 @@ export function WhatsAppBriefingCard({
       setCopyStatusMessage("");
       copyTimerRef.current = null;
     }, 2500);
-  };
-
-  const handleCopy = async () => {
-    if (!briefingText) return;
-    setBriefingError(null);
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(briefingText);
-      } else if (!fallbackCopyText(briefingText)) {
-        throw new Error("Copy command failed");
-      }
-      announceCopied();
-    } catch {
-      if (fallbackCopyText(briefingText)) {
-        announceCopied();
-      } else {
-        setCopyStatusMessage(
-          "Unable to copy automatically. Please select and copy the text."
-        );
-        setBriefingError("Clipboard access was blocked by your browser.");
-      }
-    }
   };
 
   return (
@@ -165,30 +118,27 @@ export function WhatsAppBriefingCard({
           role="group"
           aria-label="Briefing language"
         >
-          <button
-            type="button"
-            aria-pressed={language === "en"}
-            onClick={() => setLanguage("en")}
-            className={`rounded-md px-2.5 py-1 text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 focus-visible:outline-none ${
-              language === "en"
-                ? "bg-teal-700 text-white"
-                : "text-slate-700 hover:bg-slate-200/60"
-            }`}
-          >
-            English
-          </button>
-          <button
-            type="button"
-            aria-pressed={language === "hi"}
-            onClick={() => setLanguage("hi")}
-            className={`rounded-md px-2.5 py-1 text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 focus-visible:outline-none ${
-              language === "hi"
-                ? "bg-teal-700 text-white"
-                : "text-slate-700 hover:bg-slate-200/60"
-            }`}
-          >
-            <span lang="hi">हिन्दी</span> (Hindi)
-          </button>
+          {(["en", "hi"] as const).map((lang) => (
+            <button
+              key={lang}
+              type="button"
+              aria-pressed={language === lang}
+              onClick={() => setLanguage(lang)}
+              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 focus-visible:outline-none ${
+                language === lang
+                  ? "bg-teal-700 text-white"
+                  : "text-slate-700 hover:bg-slate-200/60"
+              }`}
+            >
+              {lang === "en" ? (
+                "English"
+              ) : (
+                <>
+                  <span lang="hi">हिन्दी</span> (Hindi)
+                </>
+              )}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -236,27 +186,29 @@ export function WhatsAppBriefingCard({
         {copyStatusMessage}
       </div>
 
+      {briefingError && (
+        <p
+          role="alert"
+          className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-900"
+        >
+          {briefingError}
+        </p>
+      )}
+
       <div aria-live="polite" className="mt-4 flex-1">
-        {briefingError ? (
-          <p
-            role="alert"
-            className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-900"
-          >
-            {briefingError}
-          </p>
-        ) : briefingText ? (
+        {briefingText ? (
           <div
             lang={briefingLang}
             className="whitespace-pre-wrap rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 text-sm leading-relaxed text-slate-900"
           >
             {briefingText}
           </div>
-        ) : (
+        ) : !briefingError ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-600">
             Click <strong>Generate</strong> to create a ready-to-share WhatsApp
             message grounded in {city}&apos;s live station data.
           </div>
-        )}
+        ) : null}
       </div>
     </section>
   );

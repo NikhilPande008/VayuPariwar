@@ -260,7 +260,10 @@ test.describe("VayuPariwar Production E2E Suite", () => {
     const smogPanel = page.getByRole("tabpanel", {
       name: "SmogShift Simulator",
     });
-    await smogPanel.getByRole("button", { name: "Metro / Bus" }).click();
+    await smogPanel
+      .getByRole("group", { name: "Target commute mode" })
+      .getByRole("button", { name: "Metro / Bus" })
+      .click();
     await expect(page.getByTestId("co2-avoided-value")).toContainText("3.00");
 
     await page.getByRole("button", { name: /2\. Shift Outdoor Timing/i }).click();
@@ -385,5 +388,70 @@ test.describe("VayuPariwar Production E2E Suite", () => {
     );
     expect(cspViolations).toEqual([]);
     expect(pageErrors).toEqual([]);
+  });
+
+  test("displays Open-Meteo fallback badge and recovers AI Family Plan on Retry Plan without losing Safe-Window chart", async ({
+    page,
+  }) => {
+    const fallbackFixture: AqiApiResponse = {
+      ...buildAqiFixture(
+        "Delhi",
+        285,
+        "Poor",
+        "Delhi (Open-Meteo Air Quality Model)"
+      ),
+      sourceType: "fallback_model",
+      sourceLabel: "Fallback: Open-Meteo Model",
+    };
+
+    let planAttempts = 0;
+    await page.route("**/api/aqi**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(fallbackFixture),
+      });
+    });
+
+    await page.route("**/api/plan", async (route) => {
+      planAttempts += 1;
+      if (planAttempts === 1) {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: "AI service temporarily busy.",
+            code: "AI_NOT_CONFIGURED",
+          }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          buildPlanFixture("Recovered Plan with Fallback Model")
+        ),
+      });
+    });
+
+    await page.goto("/");
+
+    await expect(page.getByText("Fallback: Open-Meteo Model")).toBeVisible();
+    await expect(
+      page.getByRole("heading", {
+        name: "24-Hour Safe-Window Timeline (Hourly PM2.5)",
+      })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", {
+        name: "AI Family Plan Temporarily Unavailable",
+      })
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Retry Plan" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Recovered Plan with Fallback Model" })
+    ).toBeVisible();
   });
 });

@@ -10,7 +10,7 @@ import type {
   HouseholdProfile,
   SmogShiftToggles,
 } from "@/types";
-import { calculateSmogShift } from "@/lib/engine/smogShift";
+import { buildSmogShiftContext } from "@/lib/ui/smogShiftContext";
 import { buildAqiContext } from "@/lib/ui/vayuClient";
 import { WhatsAppBriefingCard } from "@/components/WhatsAppBriefingCard";
 import { FamilyCopilotCard } from "@/components/FamilyCopilotCard";
@@ -28,31 +28,18 @@ export function BriefingChatTab({
   toggles,
   commuteDistanceKm,
 }: BriefingChatTabProps) {
-  const currentPm25 =
-    aqiData.pollutants.pm25 ?? aqiData.safeWindow.peakWindow.avgPm25;
-  const safeWindowPm25 = aqiData.safeWindow.bestWindow.avgPm25;
-
   const sharedContext = useMemo(() => {
-    const shift = calculateSmogShift(
-      currentPm25,
-      safeWindowPm25,
+    const { summary } = buildSmogShiftContext(
+      aqiData,
       toggles,
       commuteDistanceKm
     );
-
     return {
       aqiContext: buildAqiContext(aqiData),
       profile,
-      smogShift: {
-        pm25ReductionPercent: shift.pm25ReductionPercent,
-        co2AvoidedKgPerDay: shift.co2AvoidedKgPerDay,
-        selectedCommute: toggles.selectedCommute,
-        shiftToSafeWindow: toggles.shiftToSafeWindow,
-        indoorHabits: toggles.indoorHabits,
-        personalProtection: toggles.personalProtection,
-      },
+      smogShift: summary,
     };
-  }, [aqiData, currentPm25, safeWindowPm25, profile, toggles, commuteDistanceKm]);
+  }, [aqiData, profile, toggles, commuteDistanceKm]);
 
   return (
     <div className="grid gap-6 lg:grid-cols-2">

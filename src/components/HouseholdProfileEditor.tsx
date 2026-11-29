@@ -1,5 +1,5 @@
 /**
- * Collapsible multi-generational household profile editor with accessible toggle pills.
+ * Collapsible multi-generational household profile editor with accessible grouped toggle pills.
  */
 "use client";
 
@@ -38,6 +38,14 @@ interface HouseholdProfileEditorProps {
 const PILL_BASE =
   "rounded-full border px-3 py-1 text-xs font-medium transition focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 focus-visible:outline-none";
 
+function pillClass(active: boolean): string {
+  return `${PILL_BASE} ${
+    active
+      ? "border-teal-700 bg-teal-700 text-white"
+      : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
+  }`;
+}
+
 export function HouseholdProfileEditor({
   profile,
   onProfileChange,
@@ -55,9 +63,11 @@ export function HouseholdProfileEditor({
       id="household-profile-editor"
       className="mt-3 grid gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2"
     >
-      {/* Members */}
-      <div>
-        <p className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
+      <div role="group" aria-labelledby="profile-members-label">
+        <p
+          id="profile-members-label"
+          className="text-xs font-semibold tracking-wide text-slate-700 uppercase"
+        >
           Household Members (Multi-select)
         </p>
         <div className="mt-2 flex flex-wrap gap-2">
@@ -69,11 +79,7 @@ export function HouseholdProfileEditor({
                 type="button"
                 aria-pressed={active}
                 onClick={() => toggleMember(option.id)}
-                className={`${PILL_BASE} ${
-                  active
-                    ? "border-teal-700 bg-teal-700 text-white"
-                    : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
-                }`}
+                className={pillClass(active)}
               >
                 {option.label}
               </button>
@@ -82,9 +88,11 @@ export function HouseholdProfileEditor({
         </div>
       </div>
 
-      {/* Commute Mode */}
-      <div>
-        <p className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
+      <div role="group" aria-labelledby="profile-commute-label">
+        <p
+          id="profile-commute-label"
+          className="text-xs font-semibold tracking-wide text-slate-700 uppercase"
+        >
           Primary Commute Mode
         </p>
         <div className="mt-2 flex flex-wrap gap-2">
@@ -98,11 +106,7 @@ export function HouseholdProfileEditor({
                 onClick={() =>
                   onProfileChange({ ...profile, commuteMode: option.id })
                 }
-                className={`${PILL_BASE} ${
-                  active
-                    ? "border-teal-700 bg-teal-700 text-white"
-                    : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
-                }`}
+                className={pillClass(active)}
               >
                 {option.label}
               </button>
@@ -111,9 +115,11 @@ export function HouseholdProfileEditor({
         </div>
       </div>
 
-      {/* Home Environment */}
-      <div>
-        <p className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
+      <div role="group" aria-labelledby="profile-purifier-label">
+        <p
+          id="profile-purifier-label"
+          className="text-xs font-semibold tracking-wide text-slate-700 uppercase"
+        >
           Air Purification &amp; Flat Exposure
         </p>
         <div className="mt-2 flex flex-wrap gap-2">
@@ -123,11 +129,7 @@ export function HouseholdProfileEditor({
             onClick={() =>
               onProfileChange({ ...profile, hasHepaPurifier: true })
             }
-            className={`${PILL_BASE} ${
-              profile.hasHepaPurifier
-                ? "border-teal-700 bg-teal-700 text-white"
-                : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
-            }`}
+            className={pillClass(profile.hasHepaPurifier)}
           >
             Owns HEPA Purifier
           </button>
@@ -137,11 +139,7 @@ export function HouseholdProfileEditor({
             onClick={() =>
               onProfileChange({ ...profile, hasHepaPurifier: false })
             }
-            className={`${PILL_BASE} ${
-              !profile.hasHepaPurifier
-                ? "border-teal-700 bg-teal-700 text-white"
-                : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
-            }`}
+            className={pillClass(!profile.hasHepaPurifier)}
           >
             Budget / No Purifier
           </button>
@@ -167,9 +165,11 @@ export function HouseholdProfileEditor({
         </div>
       </div>
 
-      {/* Kitchen Setup */}
-      <div>
-        <p className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
+      <div role="group" aria-labelledby="profile-kitchen-label">
+        <p
+          id="profile-kitchen-label"
+          className="text-xs font-semibold tracking-wide text-slate-700 uppercase"
+        >
           Kitchen Setup
         </p>
         <div className="mt-2 flex flex-wrap gap-2">
@@ -183,11 +183,7 @@ export function HouseholdProfileEditor({
                 onClick={() =>
                   onProfileChange({ ...profile, kitchenSetup: k.id })
                 }
-                className={`${PILL_BASE} ${
-                  active
-                    ? "border-teal-700 bg-teal-700 text-white"
-                    : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
-                }`}
+                className={pillClass(active)}
               >
                 {k.label}
               </button>

@@ -6,10 +6,8 @@ import { NextRequest, NextResponse } from "next/server";
 import type { AqiApiResponse } from "@/types";
 import { aqiCache } from "@/lib/aqi/cache";
 import { findCityByIdOrName, INDIAN_CITIES } from "@/lib/aqi/cities";
-import {
-  fetchOpenMeteoAirQuality,
-  fetchWaqiStation,
-} from "@/lib/aqi/clients";
+import { fetchOpenMeteoAirQuality } from "@/lib/aqi/openMeteoClient";
+import { fetchWaqiStation } from "@/lib/aqi/waqiClient";
 import { calculateNaqiSafe } from "@/lib/engine/naqi";
 import { detectSafeWindow } from "@/lib/engine/safeWindow";
 import { aqiRateLimiter, getClientIp } from "@/lib/validation/rateLimit";
@@ -50,6 +48,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json(
       {
         error: "Invalid query parameters.",
+        code: "VALIDATION_ERROR",
         details: parsed.error.flatten().fieldErrors,
       },
       { status: 400, headers: NO_STORE_HEADERS }
@@ -73,6 +72,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json(
       {
         error: `Unknown city "${parsed.data.city ?? ""}". Provide lat & lon coordinates or select one of: ${INDIAN_CITIES.map((c) => c.name).join(", ")}.`,
+        code: "UNKNOWN_CITY",
       },
       { status: 400, headers: NO_STORE_HEADERS }
     );

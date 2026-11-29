@@ -100,16 +100,23 @@ export const aqiRateLimiter = new IpRateLimiter(
   DEFAULT_WINDOW_MS
 );
 
+const SAFE_IP_PATTERN = /^[a-zA-Z0-9:._-]{1,64}$/;
+
 /**
- * Extracts and bounds client IP from standard reverse-proxy headers.
+ * Extracts, validates, and bounds client IP from reverse-proxy headers.
+ * Uses the rightmost proxy-appended X-Forwarded-For entry so spoofed leading entries cannot bypass limits.
  */
 export function getClientIp(request: NextRequest | Request): string {
   const forwarded = request.headers.get("x-forwarded-for");
   if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first.slice(0, 64);
+    const parts = forwarded
+      .split(",")
+      .map((part) => part.trim())
+      .filter((part) => SAFE_IP_PATTERN.test(part));
+    const rightmost = parts[parts.length - 1];
+    if (rightmost) return rightmost;
   }
   const realIp = request.headers.get("x-real-ip")?.trim();
-  if (realIp) return realIp.slice(0, 64);
+  if (realIp && SAFE_IP_PATTERN.test(realIp)) return realIp;
   return "local";
 }

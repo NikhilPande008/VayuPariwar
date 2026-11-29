@@ -4,37 +4,38 @@
  */
 "use client";
 
+import { useRef } from "react";
 import dynamic from "next/dynamic";
-import {
-  AlertTriangle,
-  CalendarClock,
-  MessageSquareHeart,
-  SlidersHorizontal,
-} from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import { TopContextBar } from "@/components/TopContextBar";
+import { TabNavigation } from "@/components/TabNavigation";
 import { FamilyPlanTab } from "@/components/FamilyPlanTab";
-import { useVayuPariwar, VAYU_TABS } from "@/hooks/useVayuPariwar";
+import { useVayuPariwar } from "@/hooks/useVayuPariwar";
+
+function TabSkeleton() {
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label="Loading section"
+      className="h-72 animate-pulse rounded-2xl border border-slate-200 bg-white"
+    />
+  );
+}
 
 const SmogShiftTab = dynamic(
   () => import("@/components/SmogShiftTab").then((mod) => mod.SmogShiftTab),
-  {
-    loading: () => (
-      <div className="h-72 animate-pulse rounded-2xl border border-slate-200 bg-white" />
-    ),
-  }
+  { loading: TabSkeleton }
 );
 
 const BriefingChatTab = dynamic(
   () =>
     import("@/components/BriefingChatTab").then((mod) => mod.BriefingChatTab),
-  {
-    loading: () => (
-      <div className="h-72 animate-pulse rounded-2xl border border-slate-200 bg-white" />
-    ),
-  }
+  { loading: TabSkeleton }
 );
 
 export default function HomePage() {
+  const mainRef = useRef<HTMLElement | null>(null);
   const {
     activeTab,
     setActiveTab,
@@ -60,6 +61,11 @@ export default function HomePage() {
     handleTabKeyDown,
   } = useVayuPariwar();
 
+  const onRetryLiveFetch = () => {
+    handleRetryAqi();
+    mainRef.current?.focus();
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <a
@@ -83,64 +89,25 @@ export default function HomePage() {
       />
 
       <main
+        ref={mainRef}
         id="main-content"
         tabIndex={-1}
         className="mx-auto max-w-5xl px-4 py-6 focus:outline-none sm:px-6"
       >
-        {/* 3-Tab Accessible Navigation */}
-        <nav aria-label="Primary sections" className="mb-6">
-          <div
-            role="tablist"
-            aria-label="VayuPariwar Assistant Sections"
-            className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xs"
-          >
-            {VAYU_TABS.map((tab, idx) => {
-              const selected = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  ref={(el) => {
-                    tabRefs.current[idx] = el;
-                  }}
-                  id={`tab-${tab.id}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  aria-controls={`panel-${tab.id}`}
-                  tabIndex={selected ? 0 : -1}
-                  onClick={() => setActiveTab(tab.id)}
-                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                  className={`inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 focus-visible:outline-none sm:text-sm ${
-                    selected
-                      ? "bg-teal-700 text-white shadow-xs"
-                      : "text-slate-700 hover:bg-slate-100"
-                  }`}
-                >
-                  {tab.id === "plan" && (
-                    <CalendarClock className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  )}
-                  {tab.id === "smogshift" && (
-                    <SlidersHorizontal
-                      className="h-4 w-4 shrink-0"
-                      aria-hidden="true"
-                    />
-                  )}
-                  {tab.id === "briefing" && (
-                    <MessageSquareHeart
-                      className="h-4 w-4 shrink-0"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
+        <TabNavigation
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          onTabKeyDown={handleTabKeyDown}
+          tabRefs={tabRefs}
+        />
 
-        {/* Truthful Error / Loading Gate — NEVER render hardcoded or fake AQI data */}
         {aqiLoading ? (
-          <div className="space-y-4">
+          <div
+            role="status"
+            aria-busy="true"
+            aria-label="Loading live air quality data"
+            className="space-y-4"
+          >
             <div className="h-72 animate-pulse rounded-2xl border border-slate-200 bg-white" />
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="h-36 animate-pulse rounded-2xl border border-slate-200 bg-white" />
@@ -150,7 +117,6 @@ export default function HomePage() {
         ) : aqiError || !aqiData ? (
           <section
             role="alert"
-            aria-live="polite"
             className="rounded-2xl border border-red-200 bg-white p-8 text-center shadow-xs"
           >
             <AlertTriangle
@@ -166,7 +132,7 @@ export default function HomePage() {
             </p>
             <button
               type="button"
-              onClick={handleRetryAqi}
+              onClick={onRetryLiveFetch}
               className="mt-5 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 focus-visible:outline-none"
             >
               Retry Live Fetch
@@ -189,7 +155,6 @@ export default function HomePage() {
                 onRetryPlan={handleRetryPlan}
               />
             )}
-
             {activeTab === "smogshift" && (
               <SmogShiftTab
                 key={aqiData.city}
@@ -201,7 +166,6 @@ export default function HomePage() {
                 onDistanceChange={setCommuteDistanceKm}
               />
             )}
-
             {activeTab === "briefing" && (
               <BriefingChatTab
                 key={aqiData.city}

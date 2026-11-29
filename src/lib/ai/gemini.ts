@@ -162,10 +162,12 @@ export function parseJsonSafely(
   }
 }
 
-/** Generates a structured, grounded multi-generational family air quality plan. */
-export async function generateFamilyPlan(
-  input: PlanRequestInput
-): Promise<FamilyPlanResponse> {
+async function callGeminiJson(
+  contents: string,
+  responseSchema: typeof familyPlanGeminiSchema,
+  temperature: number,
+  label: string
+): Promise<unknown> {
   const ai = getGeminiClient();
   let text: string | undefined;
 
@@ -173,12 +175,12 @@ export async function generateFamilyPlan(
     const response = await withTimeout(
       ai.models.generateContent({
         model: GEMINI_MODEL,
-        contents: buildPlanUserPrompt(input),
+        contents,
         config: {
           systemInstruction: BASE_SAFETY_SYSTEM_INSTRUCTION,
           responseMimeType: "application/json",
-          responseSchema: familyPlanGeminiSchema,
-          temperature: 0.3,
+          responseSchema,
+          temperature,
         },
       })
     );
@@ -187,7 +189,19 @@ export async function generateFamilyPlan(
     throw classifyGeminiError(err);
   }
 
-  const parsedJson = parseJsonSafely(text, "family plan");
+  return parseJsonSafely(text, label);
+}
+
+/** Generates a structured, grounded multi-generational family air quality plan. */
+export async function generateFamilyPlan(
+  input: PlanRequestInput
+): Promise<FamilyPlanResponse> {
+  const parsedJson = await callGeminiJson(
+    buildPlanUserPrompt(input),
+    familyPlanGeminiSchema,
+    0.3,
+    "family plan"
+  );
   const validated = familyPlanResponseSchema.safeParse(parsedJson);
   if (!validated.success) {
     throw new GeminiApiError(
@@ -203,28 +217,12 @@ export async function generateFamilyPlan(
 export async function generateWhatsAppBriefing(
   input: BriefingRequestInput
 ): Promise<BriefingResponse> {
-  const ai = getGeminiClient();
-  let text: string | undefined;
-
-  try {
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: buildBriefingUserPrompt(input),
-        config: {
-          systemInstruction: BASE_SAFETY_SYSTEM_INSTRUCTION,
-          responseMimeType: "application/json",
-          responseSchema: briefingGeminiSchema,
-          temperature: 0.4,
-        },
-      })
-    );
-    text = response.text;
-  } catch (err) {
-    throw classifyGeminiError(err);
-  }
-
-  const parsedJson = parseJsonSafely(text, "briefing") as {
+  const parsedJson = (await callGeminiJson(
+    buildBriefingUserPrompt(input),
+    briefingGeminiSchema,
+    0.4,
+    "briefing"
+  )) as {
     message?: unknown;
   };
   if (
@@ -248,28 +246,12 @@ export async function generateWhatsAppBriefing(
 export async function generateCopilotReply(
   input: ChatRequestInput
 ): Promise<ChatResponse> {
-  const ai = getGeminiClient();
-  let text: string | undefined;
-
-  try {
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: buildChatUserPrompt(input),
-        config: {
-          systemInstruction: BASE_SAFETY_SYSTEM_INSTRUCTION,
-          responseMimeType: "application/json",
-          responseSchema: chatGeminiSchema,
-          temperature: 0.3,
-        },
-      })
-    );
-    text = response.text;
-  } catch (err) {
-    throw classifyGeminiError(err);
-  }
-
-  const parsedJson = parseJsonSafely(text, "copilot chat") as {
+  const parsedJson = (await callGeminiJson(
+    buildChatUserPrompt(input),
+    chatGeminiSchema,
+    0.3,
+    "copilot chat"
+  )) as {
     reply?: unknown;
   };
   if (

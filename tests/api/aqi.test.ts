@@ -4,12 +4,14 @@ import { GET } from "@/app/api/aqi/route";
 import { aqiCache, TtlCache } from "@/lib/aqi/cache";
 import {
   EXTERNAL_FETCH_TIMEOUT_MS,
-  fetchOpenMeteoAirQuality,
-  fetchWaqiStation,
   fetchWithTimeout,
+} from "@/lib/aqi/fetchWithTimeout";
+import { fetchOpenMeteoAirQuality } from "@/lib/aqi/openMeteoClient";
+import {
+  fetchWaqiStation,
   usAqiToPm10UgM3,
   usAqiToPm25UgM3,
-} from "@/lib/aqi/clients";
+} from "@/lib/aqi/waqiClient";
 import {
   aqiRateLimiter,
   getClientIp,
@@ -76,6 +78,7 @@ describe("GET /api/aqi — Live Data Layer & Resilience", () => {
   it("returns 400 when neither city nor lat/lon are provided, or coordinates are out of range", async () => {
     const res1 = await GET(new NextRequest("http://localhost:3000/api/aqi"));
     expect(res1.status).toBe(400);
+    expect((await res1.json()).code).toBe("VALIDATION_ERROR");
 
     const res2 = await GET(
       new NextRequest("http://localhost:3000/api/aqi?lat=120&lon=77.2")
@@ -289,6 +292,11 @@ describe("GET /api/aqi — Live Data Layer & Resilience", () => {
     prunable.check("3.3.3.3", 2000); // prunes expired 1.1.1.1 & 2.2.2.2
     expect(prunable.size()).toBe(1);
 
+    const spoofedFwdReq = new NextRequest("http://localhost:3000/api/aqi", {
+      headers: { "x-forwarded-for": "10.9.9.9, 203.0.113.88" },
+    });
+    expect(getClientIp(spoofedFwdReq)).toBe("203.0.113.88");
+
     const realIpReq = new NextRequest("http://localhost:3000/api/aqi", {
       headers: { "x-real-ip": " 198.51.100.9 " },
     });
@@ -297,11 +305,12 @@ describe("GET /api/aqi — Live Data Layer & Resilience", () => {
       "local"
     );
 
-    // Unknown city without coordinates -> 400
+    // Unknown city without coordinates -> 400 UNKNOWN_CITY
     const unknownCityRes = await GET(
       new NextRequest("http://localhost:3000/api/aqi?city=Atlantis")
     );
     expect(unknownCityRes.status).toBe(400);
+    expect((await unknownCityRes.json()).code).toBe("UNKNOWN_CITY");
 
     // WAQI missing token returns null immediately
     expect(await fetchWaqiStation(28.6, 77.2, "")).toBeNull();

@@ -23,6 +23,20 @@ interface SafeWindowChartProps {
   safeWindow: SafeWindowResult;
 }
 
+export function formatSafeWindowTooltipValue(value: number): [string, string] {
+  return [`${value} µg/m³`, "PM2.5"];
+}
+
+export function formatSafeWindowTooltipLabel(
+  _label: unknown,
+  payload:
+    | readonly { payload?: { fullLabel?: string; zone?: string } }[]
+    | undefined
+): string {
+  const item = payload?.[0]?.payload;
+  return item ? `${item.fullLabel ?? ""} (${item.zone ?? ""})` : "";
+}
+
 function isHourInWindow(hour: number, startHour: number): boolean {
   for (let offset = 0; offset < 3; offset += 1) {
     if ((startHour + offset) % 24 === hour) {
@@ -150,15 +164,8 @@ export function SafeWindowChart({ hourly, safeWindow }: SafeWindowChartProps) {
               unit=" µg"
             />
             <Tooltip
-              formatter={(value: number) => [`${value} µg/m³`, "PM2.5"]}
-              labelFormatter={(_, payload) => {
-                const item = payload?.[0]?.payload as
-                  | { fullLabel?: string; zone?: string }
-                  | undefined;
-                return item
-                  ? `${item.fullLabel ?? ""} (${item.zone ?? ""})`
-                  : "";
-              }}
+              formatter={formatSafeWindowTooltipValue}
+              labelFormatter={formatSafeWindowTooltipLabel}
               contentStyle={{
                 borderRadius: "10px",
                 borderColor: "#cbd5e1",

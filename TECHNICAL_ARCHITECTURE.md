@@ -64,10 +64,10 @@ All external air quality calls execute strictly on the server with a **5-second 
 ---
 
 ## 5. GenAI Orchestration & Security (`src/lib/ai/`, `src/lib/validation/`)
-* **System Guardrails (`prompts.ts`):** Passed via `@google/genai`'s `systemInstruction` parameter; forbids inventing AQI values or issuing medical prescriptions, and isolates free-text questions inside `<user_query>` tags.
-* **Structured Schemas (`ai/schemas.ts`, `validation/schemas.ts`):** Enforces `responseMimeType: "application/json"` + `responseSchema`, followed by Zod `safeParse` validation and a **15-second timeout** (`withTimeout`).
+* **System Guardrails (`prompts.ts`):** Passed via `@google/genai`'s `systemInstruction` parameter; forbids inventing AQI values or issuing medical prescriptions, wraps context JSON inside `<verified_context>` tags, and isolates free-text questions inside `<user_query>` tags.
+* **Structured Schemas & OpenAPI Contract (`ai/schemas.ts`, `validation/schemas.ts`, `docs/openapi.yaml`):** Enforces `responseMimeType: "application/json"` + `responseSchema`, followed by Zod `safeParse` validation, standardized `{ error, code, details? }` envelopes across all `400`/`413`/`429`/`5xx` statuses (`parseAiJsonRequest` in `httpError.ts` with a `16 KB` body limit), and a **15-second timeout** (`withTimeout`).
 * **Normalized Plan Cache:** `/api/plan` caches validated plans for **30 minutes** keyed by normalized city, station name, NAQI category, safe/peak window hours, and canonical household profile hash (`X-Cache: HIT | MISS`).
-* **Input Sanitization & Rate Limiting:** `sanitizeUserText` strips ASCII control characters, zero-width & bidi-override tokens, `<|...|>` delimiters, role tags, and triple backticks (`<= 300` chars). `aqiRateLimiter` enforces `60 req/min/IP`; `aiRateLimiter` enforces `20 req/min/IP` across `/api/plan`, `/api/briefing`, and `/api/chat` (`maxTrackedIps = 1000`, `HTTP 429` + `Retry-After`).
+* **Input Sanitization & Rate Limiting:** `sanitizeUserText` strips ASCII control characters, zero-width & bidi-override tokens, `<|...|>` delimiters, role/context tags, and triple backticks across both `aqiContext` string fields and `/api/chat` (`<= 300` chars). `aqiRateLimiter` enforces `60 req/min/IP`; `aiRateLimiter` enforces `20 req/min/IP` across `/api/plan`, `/api/briefing`, and `/api/chat` (`maxTrackedIps = 1000`, rightmost proxy-appended `X-Forwarded-For` extraction, `HTTP 429` + `Retry-After`).
 * **HTTP Security Headers & Error Masking (`next.config.ts`, `httpError.ts`):** `poweredByHeader: false`, `Strict-Transport-Security`, `Permissions-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Content-Security-Policy` (including `object-src 'none'`), `Cache-Control: no-store, max-age=0` on `/api/*`, and masked 502/503 error envelopes.
 
 ---
@@ -80,7 +80,8 @@ vayupariwar/
 │   ├── workflows/ci.yml               # Lint, tsc, Vitest coverage, build & Playwright E2E
 │   ├── dependabot.yml                 # Weekly npm & GitHub Actions dependency checks
 │   └── pull_request_template.md
-├── docs/                              # Architecture reference copies
+├── docs/
+│   └── openapi.yaml                   # OpenAPI 3.1 HTTP & error envelope contract
 ├── scripts/
 │   └── smoke.mjs                      # Live Cloud Run / production HTTP smoke test
 ├── src/
@@ -97,29 +98,31 @@ vayupariwar/
 │   │   ├── AqiStatusPill.tsx          # Color + icon + text NAQI pill & station timestamp
 │   │   ├── BriefingChatTab.tsx        # Tab 3 container with memoized grounding context
 │   │   ├── FamilyCopilotCard.tsx      # Grounded Q&A chat card (<=300 chars)
-│   │   ├── FamilyPlanTab.tsx          # Tab 1 role action cards & Home Shield hacks
-│   │   ├── HouseholdProfileEditor.tsx # Multi-generational household toggle pills
+│   │   ├── FamilyPlanTab.tsx          # Tab 1 role action cards & plan error recovery
+│   │   ├── HomeShieldSection.tsx      # Budget-tiered Home Shield indoor air cards
+│   │   ├── HouseholdProfileEditor.tsx # Grouped multi-generational household toggle pills
 │   │   ├── SafeWindowChart.tsx        # Recharts 24-hour PM2.5 timeline
 │   │   ├── SmogShiftMeters.tsx        # Instant PM2.5 (%) & CO2 (kg/day) meters
 │   │   ├── SmogShiftTab.tsx           # Tab 2 simulator + AI impact explainer
-│   │   ├── SmogShiftTogglesPanel.tsx  # Commute, timing, indoor & N95 controls
+│   │   ├── SmogShiftTogglesPanel.tsx  # Grouped commute, timing, indoor & N95 controls
+│   │   ├── TabNavigation.tsx          # Accessible 3-tab navigation bar
 │   │   ├── TopContextBar.tsx          # Header, city selector, geolocation & profile bar
-│   │   └── WhatsAppBriefingCard.tsx   # EN/HI WhatsApp generator (lang="hi") & copy fallback
+│   │   └── WhatsAppBriefingCard.tsx   # EN/HI WhatsApp generator (lang="hi") & copy
 │   ├── hooks/
 │   │   └── useVayuPariwar.ts          # Client state, AbortController orchestration & tab keys
 │   ├── lib/
 │   │   ├── ai/                        # gemini.ts, httpError.ts, prompts.ts, schemas.ts
-│   │   ├── aqi/                       # cache.ts, cities.ts, clients.ts, fetchWithTimeout.ts, openMeteoClient.ts, waqiClient.ts
+│   │   ├── aqi/                       # cache.ts, cities.ts, fetchWithTimeout.ts, openMeteoClient.ts, waqiClient.ts
 │   │   ├── engine/                    # naqi.ts, safeWindow.ts, smogShift.ts
-│   │   ├── ui/                        # severity.ts, vayuClient.ts
+│   │   ├── ui/                        # clipboard.ts, severity.ts, smogShiftContext.ts, vayuClient.ts
 │   │   └── validation/                # rateLimit.ts, schemas.ts
 │   └── types/
 │       └── index.ts                   # Shared strict TypeScript domain types
 ├── tests/
 │   ├── ai/gemini.test.ts              # Gemini error classification, timeouts & JSON parsing
-│   ├── api/                           # aqi.test.ts & aiRoutes.test.ts (400/429/503/cache)
+│   ├── api/                           # aqi.test.ts & aiRoutes.test.ts (400/413/429/503/cache)
 │   ├── components/                    # ui.test.tsx & controlsAndStates.test.tsx (+ vitest-axe)
-│   ├── e2e/app.spec.ts                # Playwright E2E suite against production build
+│   ├── e2e/app.spec.ts                # Playwright E2E suite (3 production flows)
 │   ├── engine/                        # naqi.test.ts, safeWindow.test.ts, smogShift.test.ts
 │   ├── hooks/useVayuPariwar.test.ts   # Hook load, AbortController race, profile & retry tests
 │   └── setup.ts                       # Vitest + jest-dom + vitest-axe test setup

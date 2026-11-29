@@ -73,14 +73,17 @@ export function AqiStatusPill({
         </div>
       ) : aqiError ? (
         <div
-          role="alert"
+          role="status"
           className="flex flex-wrap items-center gap-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2 text-xs text-red-900"
         >
           <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>Live AQI unavailable</span>
           <button
             type="button"
-            onClick={onRetryAqi}
+            onClick={() => {
+              onRetryAqi();
+              document.getElementById("main-content")?.focus();
+            }}
             className="rounded-md bg-red-800 px-2 py-1 text-xs font-semibold text-white hover:bg-red-900 focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-1 focus-visible:outline-none"
           >
             Retry

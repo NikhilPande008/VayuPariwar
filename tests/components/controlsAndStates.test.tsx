@@ -1,13 +1,19 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
 import { useState } from "react";
 import { AqiStatusPill } from "@/components/AqiStatusPill";
+import { BriefingChatTab } from "@/components/BriefingChatTab";
 import { FamilyCopilotCard } from "@/components/FamilyCopilotCard";
 import { FamilyPlanTab } from "@/components/FamilyPlanTab";
 import { HouseholdProfileEditor } from "@/components/HouseholdProfileEditor";
+import {
+  formatSafeWindowTooltipLabel,
+  formatSafeWindowTooltipValue,
+} from "@/components/SafeWindowChart";
 import { SmogShiftTab } from "@/components/SmogShiftTab";
+import { TopContextBar } from "@/components/TopContextBar";
 import { WhatsAppBriefingCard } from "@/components/WhatsAppBriefingCard";
 import { formatMeasuredTime } from "@/lib/ui/severity";
 import { buildAqiContext } from "@/lib/ui/vayuClient";
@@ -81,8 +87,16 @@ describe("Component Interactive Controls, All 6 Severity Badges & Negative Paths
     vi.unstubAllGlobals();
   });
 
-  it("renders all 6 CPCB NAQI severity badges (icon + color + text), loading/error pills, and invalid timestamp fallback", async () => {
+  it("renders all 6 CPCB NAQI severity badges (icon + color + text), loading/error pills, tooltip formatters, and invalid timestamp fallback", async () => {
     expect(formatMeasuredTime("not-a-date")).toBe("not-a-date");
+    expect(formatSafeWindowTooltipValue(84)).toEqual(["84 µg/m³", "PM2.5"]);
+    expect(
+      formatSafeWindowTooltipLabel("14:00", [
+        { payload: { fullLabel: "2:00 PM", zone: "Best Window" } },
+      ])
+    ).toBe("2:00 PM (Best Window)");
+    expect(formatSafeWindowTooltipLabel("14:00", [])).toBe("");
+    expect(formatSafeWindowTooltipLabel("14:00", [{ payload: {} }])).toBe(" ()");
 
     const categories: { category: NaqiCategory; aqi: number }[] = [
       { category: "Good", aqi: 38 },
@@ -224,10 +238,15 @@ describe("Component Interactive Controls, All 6 Severity Badges & Negative Paths
 
     render(<SmogHarness />);
 
-    // Baseline toggle (first "2-Wheeler" button is baseline)
-    const twoWheelerBtns = screen.getAllByRole("button", { name: "2-Wheeler" });
-    await user.click(twoWheelerBtns[0]!);
-    expect(twoWheelerBtns[0]).toHaveAttribute("aria-pressed", "true");
+    // Baseline toggle scoped via explicit ARIA group label
+    const baselineGroup = screen.getByRole("group", {
+      name: "Baseline commute mode",
+    });
+    const baselineTwoWheeler = within(baselineGroup).getByRole("button", {
+      name: "2-Wheeler",
+    });
+    await user.click(baselineTwoWheeler);
+    expect(baselineTwoWheeler).toHaveAttribute("aria-pressed", "true");
 
     // Range slider update
     const slider = screen.getByLabelText(/Round-trip distance/i);
@@ -313,6 +332,17 @@ describe("Component Interactive Controls, All 6 Severity Badges & Negative Paths
       "Clipboard access was blocked by your browser."
     );
 
+    // Direct navigator.clipboard.writeText success path
+    const writeTextOk = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: writeTextOk },
+      configurable: true,
+    });
+    await user.click(
+      screen.getByRole("button", { name: /Copy to Clipboard/i })
+    );
+    expect(writeTextOk).toHaveBeenCalledWith("Safe window 2-5 PM.");
+
     // 2. FamilyCopilotCard starter chip + error alert + input focus restoration
     render(
       <FamilyCopilotCard city="Delhi" aqi={340} sharedContext={SHARED_CTX} />
@@ -325,5 +355,48 @@ describe("Component Interactive Controls, All 6 Severity Badges & Negative Paths
       await screen.findByText("Copilot temporarily offline.")
     ).toBeInTheDocument();
     expect(screen.getByLabelText(/Ask VayuPariwar a question/i)).toHaveFocus();
+
+    // 3. Geo locating TopContextBar + null-pm25 BriefingChatTab + header Retry focus
+    const onRetryHeader = vi.fn();
+    render(
+      <TopContextBar
+        selectedCityId="geo"
+        onSelectCity={vi.fn()}
+        onUseGeolocation={vi.fn()}
+        geoLoading={true}
+        aqiData={null}
+        aqiLoading={false}
+        aqiError="Station timeout"
+        onRetryAqi={onRetryHeader}
+        profile={{
+          members: ["general_adult"],
+          commuteMode: "metro_bus",
+          hasHepaPurifier: true,
+          kitchenSetup: "induction",
+          flatExposure: "high_rise",
+        }}
+        onProfileChange={vi.fn()}
+      />
+    );
+    expect(screen.getByText("Locating...")).toBeInTheDocument();
+    expect(screen.getByText("HEPA Purifier")).toBeInTheDocument();
+    expect(screen.getByText("High-Rise")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetryHeader).toHaveBeenCalledTimes(1);
+
+    render(
+      <BriefingChatTab
+        aqiData={{ ...BASE_AQI, pollutants: { pm10: 205 } }}
+        profile={SHARED_CTX.profile}
+        toggles={{
+          baselineCommute: "solo_car",
+          selectedCommute: "metro_bus",
+          shiftToSafeWindow: true,
+          indoorHabits: false,
+          personalProtection: false,
+        }}
+        commuteDistanceKm={15}
+      />
+    );
   });
 });

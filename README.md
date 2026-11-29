@@ -46,7 +46,7 @@ VayuPariwar uses a **Hybrid Deterministic + GenAI Architecture** — zero LLM ha
 1. **Deterministic First:** Before any prompt reaches Gemini, `src/lib/engine/` computes exact CPCB NAQI scores, primary pollutant, 3-hour Safe Window (`06:00–21:00`), peak inversion hours, and SmogShift PM2.5/CO2 impacts.
 2. **Strict Grounding & Safety Guardrails:** System instructions (`src/lib/ai/prompts.ts`) are isolated via `@google/genai`'s `systemInstruction` parameter and strictly prohibit fabricating AQI values or giving medical prescriptions.
 3. **Guaranteed JSON Structure:** `/api/plan`, `/api/briefing`, and `/api/chat` enforce `responseMimeType: "application/json"` with explicit `responseSchema` definitions, followed by runtime Zod verification.
-4. **Prompt Injection Defense:** Free-text queries in `/api/chat` are sanitized (`sanitizeUserText`) to strip control tokens, bidi overrides, role tags, and injection delimiters, capped at 300 characters, and isolated inside `<user_query>` tags.
+4. **Prompt Injection Defense:** All untrusted client strings (`aqiContext` labels/station names and `/api/chat` free-text messages) are sanitized (`sanitizeUserText`) to strip control tokens, bidi overrides, role tags, and injection delimiters; context JSON is isolated inside `<verified_context>` tags and free-text chat (`<= 300` chars) is isolated inside `<user_query>` tags.
 
 ---
 
@@ -69,10 +69,10 @@ VayuPariwar uses a **Hybrid Deterministic + GenAI Architecture** — zero LLM ha
 
 ---
 
-## Live Deployment & Demo
+## Live Deployment
 
 - **Live Deployed URL:** https://vayupariwar-65216244490.asia-south1.run.app/ (Google Cloud Run — `asia-south1`)
-- **Demo Video Link:** *Pending final walkthrough recording*
+- **OpenAPI 3.1 Specification:** [docs/openapi.yaml](docs/openapi.yaml)
 
 ---
 
@@ -80,6 +80,7 @@ VayuPariwar uses a **Hybrid Deterministic + GenAI Architecture** — zero LLM ha
 
 - [Product Architecture](PRODUCT_ARCHITECTURE.md)
 - [Technical Architecture](TECHNICAL_ARCHITECTURE.md)
+- [OpenAPI 3.1 Contract](docs/openapi.yaml)
 - [Testing Guide](TESTING.md)
 - [Security Policy](SECURITY.md)
 - [Contributing Guidelines](CONTRIBUTING.md)
@@ -95,7 +96,7 @@ VayuPariwar uses a **Hybrid Deterministic + GenAI Architecture** — zero LLM ha
 - **Styling & Visualization:** Tailwind CSS 4, Recharts, Lucide Icons
 - **GenAI & Validation:** `@google/genai` (`gemini-3.1-flash-lite` default, configurable via `GEMINI_MODEL`, with `responseSchema` & `systemInstruction`), Zod
 - **Live Data Sources:** WAQI (Indian CPCB ground stations) + Open-Meteo Air Quality API (24h forecast & automatic fallback)
-- **Testing & CI:** Vitest (`9` test files, `68` tests; full-repo V8 coverage: `98.03%` lines, `96.49%` statements, `98.26%` functions, `90.89%` branches), React Testing Library, `vitest-axe` automated WCAG audits, Playwright E2E suite (`1` spec file, `2` end-to-end flows in `tests/e2e/app.spec.ts`), GitHub Actions CI, and live Cloud Run smoke script (`npm run smoke`)
+- **Testing & CI:** Vitest (`9` test files, `68` tests; full-repo V8 coverage: `98.63%` lines, `97.41%` statements, `99.47%` functions, `93.48%` branches), React Testing Library, `vitest-axe` automated WCAG audits, Playwright E2E suite (`1` spec file, `3` end-to-end flows in `tests/e2e/app.spec.ts`), GitHub Actions CI, and live Cloud Run smoke script (`npm run smoke`)
 
 ---
 
@@ -104,7 +105,7 @@ VayuPariwar uses a **Hybrid Deterministic + GenAI Architecture** — zero LLM ha
 ```text
 vayupariwar/
 ├── .github/                  # CI workflow, Dependabot, PR & Issue templates
-├── docs/                     # Architecture reference copies
+├── docs/openapi.yaml         # OpenAPI 3.1 HTTP & typed error envelope specification
 ├── scripts/smoke.mjs         # Live Cloud Run HTTP/security-header smoke test
 ├── src/
 │   ├── app/
@@ -115,13 +116,13 @@ vayupariwar/
 │   │   ├── globals.css           # Tailwind CSS 4 + prefers-reduced-motion rules
 │   │   ├── layout.tsx            # Root metadata & HTML shell
 │   │   └── page.tsx              # Accessible 3-tab client shell & dynamic imports
-│   ├── components/           # 11 focused WCAG 2.1 AA UI components
+│   ├── components/           # 13 focused WCAG 2.1 AA UI components (<220 lines each)
 │   ├── hooks/useVayuPariwar.ts   # Client state & AbortController orchestration hook
 │   ├── lib/
 │   │   ├── ai/                   # gemini.ts, httpError.ts, prompts.ts, schemas.ts
-│   │   ├── aqi/                  # cache.ts, cities.ts, clients.ts, fetchWithTimeout.ts, openMeteoClient.ts, waqiClient.ts
+│   │   ├── aqi/                  # cache.ts, cities.ts, fetchWithTimeout.ts, openMeteoClient.ts, waqiClient.ts
 │   │   ├── engine/               # Pure CPCB NAQI, Safe-Window & SmogShift math
-│   │   ├── ui/                   # severity.ts & vayuClient.ts
+│   │   ├── ui/                   # clipboard.ts, severity.ts, smogShiftContext.ts & vayuClient.ts
 │   │   └── validation/           # IpRateLimiter (rateLimit.ts) & Zod schemas (schemas.ts)
 │   └── types/index.ts        # Strict shared TypeScript domain contracts
 ├── tests/                    # 9 Vitest suites (68 tests) + Playwright E2E (tests/e2e/)

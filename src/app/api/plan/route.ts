@@ -5,49 +5,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { planCache } from "@/lib/aqi/cache";
 import { generateFamilyPlan } from "@/lib/ai/gemini";
-import { NO_STORE_HEADERS, toAiErrorResponse } from "@/lib/ai/httpError";
+import {
+  NO_STORE_HEADERS,
+  parseAiJsonRequest,
+  toAiErrorResponse,
+} from "@/lib/ai/httpError";
 import { buildPlanCacheKey } from "@/lib/ai/prompts";
-import { aiRateLimiter, getClientIp } from "@/lib/validation/rateLimit";
 import { planRequestSchema } from "@/lib/validation/schemas";
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const clientIp = getClientIp(request);
-  const limit = aiRateLimiter.check(clientIp);
-  if (!limit.allowed) {
-    return NextResponse.json(
-      {
-        error: "Rate limit exceeded. Please wait a minute before generating another plan.",
-        code: "RATE_LIMIT_EXCEEDED",
-      },
-      {
-        status: 429,
-        headers: {
-          ...NO_STORE_HEADERS,
-          "Retry-After": String(Math.ceil(limit.resetInMs / 1000)),
-        },
-      }
-    );
-  }
-
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json(
-      { error: "Invalid JSON request body." },
-      { status: 400, headers: NO_STORE_HEADERS }
-    );
-  }
-
-  const parsed = planRequestSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      {
-        error: "Invalid request payload.",
-        details: parsed.error.flatten().fieldErrors,
-      },
-      { status: 400, headers: NO_STORE_HEADERS }
-    );
+  const parsed = await parseAiJsonRequest(request, planRequestSchema, {
+    rateLimitMessage:
+      "Rate limit exceeded. Please wait a minute before generating another plan.",
+    invalidPayloadMessage: "Invalid request payload.",
+  });
+  if (!parsed.ok) {
+    return parsed.response;
   }
 
   const cacheKey = buildPlanCacheKey(

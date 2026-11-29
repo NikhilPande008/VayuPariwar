@@ -1,17 +1,17 @@
 /**
  * Interactive one-tap daily choice toggles for the SmogShift simulator
- * (commute mode swap, safe-window timing, clean indoor habits, N95 + draft sealing).
+ * with explicit ARIA group labels distinguishing baseline, target commute, and protective habits.
  */
 "use client";
 
-import { Car, Clock, Flame, ShieldCheck } from "lucide-react";
+import { Car, Clock, Flame, ShieldCheck, type LucideIcon } from "lucide-react";
 import type {
   BaselineCommuteMode,
   CommuteMode,
   SmogShiftToggles,
 } from "@/types";
 
-const TARGET_COMMUTE_OPTIONS: { id: CommuteMode; label: string }[] = [
+const TARGET_COMMUTE_OPTIONS: readonly { id: CommuteMode; label: string }[] = [
   { id: "solo_car", label: "Solo Car" },
   { id: "two_wheeler", label: "2-Wheeler" },
   { id: "carpool", label: "Carpool" },
@@ -19,9 +19,45 @@ const TARGET_COMMUTE_OPTIONS: { id: CommuteMode; label: string }[] = [
   { id: "wfh", label: "Work From Home" },
 ];
 
-const BASELINE_OPTIONS: { id: BaselineCommuteMode; label: string }[] = [
+const BASELINE_OPTIONS: readonly { id: BaselineCommuteMode; label: string }[] = [
   { id: "solo_car", label: "Solo Car" },
   { id: "two_wheeler", label: "2-Wheeler" },
+];
+
+type HabitToggleKey =
+  | "shiftToSafeWindow"
+  | "indoorHabits"
+  | "personalProtection";
+
+interface HabitToggleSpec {
+  key: HabitToggleKey;
+  title: string;
+  Icon: LucideIcon;
+  description: (bestWindowLabel: string) => string;
+}
+
+const HABIT_TOGGLES: readonly HabitToggleSpec[] = [
+  {
+    key: "shiftToSafeWindow",
+    title: "2. Shift Outdoor Timing",
+    Icon: Clock,
+    description: (bestWindow) =>
+      `Move walk/errands from peak smog to ${bestWindow}.`,
+  },
+  {
+    key: "indoorHabits",
+    title: "3. Clean Indoor Habits",
+    Icon: Flame,
+    description: () =>
+      "Exhaust + lid-on cooking + skip incense / dhoop today.",
+  },
+  {
+    key: "personalProtection",
+    title: "4. N95 + Draft Sealing",
+    Icon: ShieldCheck,
+    description: () =>
+      "Wear fitted N95 outdoors & seal door gaps during smog peaks.",
+  },
 ];
 
 interface SmogShiftTogglesPanelProps {
@@ -56,7 +92,6 @@ export function SmogShiftTogglesPanel({
       </p>
 
       <div className="mt-4 space-y-4">
-        {/* Toggle 1: Commute Mode */}
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -65,7 +100,11 @@ export function SmogShiftTogglesPanel({
                 1. Commute Mode Swap
               </span>
             </div>
-            <div className="flex items-center gap-1.5 text-xs">
+            <div
+              role="group"
+              aria-label="Baseline commute mode"
+              className="flex items-center gap-1.5 text-xs"
+            >
               <span className="text-slate-600">Baseline:</span>
               {BASELINE_OPTIONS.map((base) => (
                 <button
@@ -87,7 +126,11 @@ export function SmogShiftTogglesPanel({
             </div>
           </div>
 
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div
+            role="group"
+            aria-label="Target commute mode"
+            className="mt-3 flex flex-wrap gap-2"
+          >
             {TARGET_COMMUTE_OPTIONS.map((opt) => {
               const active = toggles.selectedCommute === opt.id;
               return (
@@ -130,98 +173,40 @@ export function SmogShiftTogglesPanel({
           </div>
         </div>
 
-        {/* Toggles 2, 3, 4 */}
-        <div className="grid gap-3 md:grid-cols-3">
-          <button
-            type="button"
-            aria-pressed={toggles.shiftToSafeWindow}
-            onClick={() =>
-              onTogglesChange({
-                ...toggles,
-                shiftToSafeWindow: !toggles.shiftToSafeWindow,
-              })
-            }
-            className={`flex flex-col items-start rounded-xl border p-4 text-left transition focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 focus-visible:outline-none ${
-              toggles.shiftToSafeWindow
-                ? "border-teal-700 bg-teal-50 text-teal-950"
-                : "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
-            }`}
-          >
-            <div className="flex w-full items-center justify-between">
-              <Clock className="h-4 w-4 text-teal-700" aria-hidden="true" />
-              <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-bold text-teal-900 ring-1 ring-slate-200">
-                {toggles.shiftToSafeWindow ? "ON" : "OFF"}
-              </span>
-            </div>
-            <span className="mt-2 text-sm font-bold">
-              2. Shift Outdoor Timing
-            </span>
-            <span className="mt-1 text-xs text-slate-600">
-              Move walk/errands from peak smog to{" "}
-              <strong>{bestWindowLabel}</strong>.
-            </span>
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={toggles.indoorHabits}
-            onClick={() =>
-              onTogglesChange({
-                ...toggles,
-                indoorHabits: !toggles.indoorHabits,
-              })
-            }
-            className={`flex flex-col items-start rounded-xl border p-4 text-left transition focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 focus-visible:outline-none ${
-              toggles.indoorHabits
-                ? "border-teal-700 bg-teal-50 text-teal-950"
-                : "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
-            }`}
-          >
-            <div className="flex w-full items-center justify-between">
-              <Flame className="h-4 w-4 text-teal-700" aria-hidden="true" />
-              <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-bold text-teal-900 ring-1 ring-slate-200">
-                {toggles.indoorHabits ? "ON" : "OFF"}
-              </span>
-            </div>
-            <span className="mt-2 text-sm font-bold">
-              3. Clean Indoor Habits
-            </span>
-            <span className="mt-1 text-xs text-slate-600">
-              Exhaust + lid-on cooking + skip incense / dhoop today.
-            </span>
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={toggles.personalProtection}
-            onClick={() =>
-              onTogglesChange({
-                ...toggles,
-                personalProtection: !toggles.personalProtection,
-              })
-            }
-            className={`flex flex-col items-start rounded-xl border p-4 text-left transition focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 focus-visible:outline-none ${
-              toggles.personalProtection
-                ? "border-teal-700 bg-teal-50 text-teal-950"
-                : "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
-            }`}
-          >
-            <div className="flex w-full items-center justify-between">
-              <ShieldCheck
-                className="h-4 w-4 text-teal-700"
-                aria-hidden="true"
-              />
-              <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-bold text-teal-900 ring-1 ring-slate-200">
-                {toggles.personalProtection ? "ON" : "OFF"}
-              </span>
-            </div>
-            <span className="mt-2 text-sm font-bold">
-              4. N95 + Draft Sealing
-            </span>
-            <span className="mt-1 text-xs text-slate-600">
-              Wear fitted N95 outdoors &amp; seal door gaps during smog peaks.
-            </span>
-          </button>
+        <div
+          role="group"
+          aria-label="Daily protective habits"
+          className="grid gap-3 md:grid-cols-3"
+        >
+          {HABIT_TOGGLES.map(({ key, title, Icon, description }) => {
+            const active = toggles[key];
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={active}
+                onClick={() =>
+                  onTogglesChange({ ...toggles, [key]: !active })
+                }
+                className={`flex flex-col items-start rounded-xl border p-4 text-left transition focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 focus-visible:outline-none ${
+                  active
+                    ? "border-teal-700 bg-teal-50 text-teal-950"
+                    : "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
+                }`}
+              >
+                <div className="flex w-full items-center justify-between">
+                  <Icon className="h-4 w-4 text-teal-700" aria-hidden="true" />
+                  <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-bold text-teal-900 ring-1 ring-slate-200">
+                    {active ? "ON" : "OFF"}
+                  </span>
+                </div>
+                <span className="mt-2 text-sm font-bold">{title}</span>
+                <span className="mt-1 text-xs text-slate-600">
+                  {description(bestWindowLabel)}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
     </section>

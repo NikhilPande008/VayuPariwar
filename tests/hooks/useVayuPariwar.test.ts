@@ -270,6 +270,11 @@ describe("useVayuPariwar hook & vayuClient helpers", () => {
     );
     expect(result.current.plan).toBeNull();
 
+    // Calling handleRetryPlan while aqiData is null is a safe no-op
+    act(() => {
+      result.current.handleRetryPlan();
+    });
+
     // Recover AQI on retry, while /api/plan initially fails then recovers on handleRetryPlan
     shouldFailAqi = false;
     act(() => {
@@ -444,32 +449,47 @@ describe("useVayuPariwar hook & vayuClient helpers", () => {
     expect(result.current.geoLoading).toBe(false);
     expect(result.current.aqiError).toContain("Location permission was denied");
 
-    // 4. Stale geolocation callback ignored when user manually switches city meanwhile
+    // 4. Stale geolocation success & error callbacks ignored when user manually switches city meanwhile
     let lateGeoSuccess:
       | ((pos: { coords: { latitude: number; longitude: number } }) => void)
       | undefined;
+    let lateGeoError: ((err: { code: number }) => void) | undefined;
     Object.defineProperty(navigator, "geolocation", {
       value: {
         getCurrentPosition: (
-          successCb: (pos: { coords: { latitude: number; longitude: number } }) => void
+          successCb: (pos: { coords: { latitude: number; longitude: number } }) => void,
+          errorCb: (err: { code: number }) => void
         ) => {
           lateGeoSuccess = successCb;
+          lateGeoError = errorCb;
         },
       },
       configurable: true,
     });
 
+    let resolveSlowPlan: ((res: Response) => void) | undefined;
+    let planCallCount = 0;
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: string | URL) => {
+      vi.fn((input: string | URL) => {
         if (String(input).includes("/api/plan")) {
-          return new Response(JSON.stringify(makeMockPlan("Mumbai plan")), {
-            status: 200,
-          });
+          planCallCount += 1;
+          if (planCallCount === 1) {
+            return new Promise<Response>((resolve) => {
+              resolveSlowPlan = resolve;
+            });
+          }
+          return Promise.resolve(
+            new Response(JSON.stringify(makeMockPlan("Mumbai fast plan")), {
+              status: 200,
+            })
+          );
         }
-        return new Response(
-          JSON.stringify(makeMockAqi("Mumbai", 120, "Colaba, Mumbai")),
-          { status: 200 }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify(makeMockAqi("Mumbai", 120, "Colaba, Mumbai")),
+            { status: 200 }
+          )
         );
       })
     );
@@ -486,9 +506,28 @@ describe("useVayuPariwar hook & vayuClient helpers", () => {
 
     act(() => {
       lateGeoSuccess?.({ coords: { latitude: 28.61, longitude: 77.2 } });
+      lateGeoError?.({ code: 1 });
     });
 
     await waitFor(() => expect(result.current.aqiLoading).toBe(false));
     expect(result.current.selectedCityId).toBe("mumbai");
+
+    // Rapid profile toggle aborts slow first /api/plan call cleanly
+    act(() => {
+      result.current.setProfile((prev) => ({
+        ...prev,
+        hasHepaPurifier: !prev.hasHepaPurifier,
+      }));
+    });
+    await act(async () => {
+      resolveSlowPlan?.(
+        new Response(JSON.stringify(makeMockPlan("Stale slow plan")), {
+          status: 200,
+        })
+      );
+    });
+    await waitFor(() =>
+      expect(result.current.plan?.headline).toBe("Mumbai fast plan")
+    );
   });
 });
