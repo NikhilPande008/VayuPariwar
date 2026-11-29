@@ -1,3 +1,7 @@
+/**
+ * Strict Zod runtime validation schemas for API routes, Gemini responses,
+ * and free-text chat input sanitization.
+ */
 import { z } from "zod";
 
 export const aqiQuerySchema = z

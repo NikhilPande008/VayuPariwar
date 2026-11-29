@@ -1,5 +1,5 @@
 /**
- * Server-side Gemini 2.5 Flash orchestration with strict JSON schemas, timeout handling, and typed error classification.
+ * Server-side Gemini (gemini-3.1-flash-lite) orchestration with strict JSON schemas, timeout handling, and typed error classification.
  */
 import { GoogleGenAI } from "@google/genai";
 import type {

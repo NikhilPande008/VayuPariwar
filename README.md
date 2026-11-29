@@ -1,6 +1,6 @@
 # VayuPariwar — GenAI Urban Air Quality Assistant for Indian Families
 
-**VayuPariwar** is a Next.js 15 + TypeScript + Gemini 2.5 Flash application built for **PromptWars Virtual Challenge 06**. It combines **real-time Indian air quality data**, a **pure deterministic exposure & emission engine**, and **schema-constrained GenAI guidance** so multi-generational Indian households know *when* to step out, *what* daily choices matter most, and *how* to protect their home and family.
+**VayuPariwar** is a Next.js 15 + TypeScript + Gemini (`gemini-3.1-flash-lite`) application built for **PromptWars Virtual Challenge 06**. It combines **real-time Indian air quality data**, a **pure deterministic exposure & emission engine**, and **schema-constrained GenAI guidance** so multi-generational Indian households know *when* to step out, *what* daily choices matter most, and *how* to protect their home and family.
 
 ---
 
@@ -12,7 +12,7 @@ VayuPariwar uses a **Hybrid Deterministic + GenAI Architecture** — zero LLM ha
 [Next.js 15 Client UI (React + Tailwind CSS + Recharts)]
         │
         ├── GET  /api/aqi?city=delhi&lat=...&lon=...
-        │         └── 15-min In-Memory TTL Cache (rounded lat/lon)
+        │         └── IP Rate Limiter (60 req/min) + 15-min In-Memory TTL Cache (rounded lat/lon)
         │              ├── Primary: WAQI (Live CPCB Ground Stations)
         │              ├── Forecast & Automatic Fallback: Open-Meteo Air Quality API
         │              └── Pure Deterministic Engine:
@@ -25,15 +25,15 @@ VayuPariwar uses a **Hybrid Deterministic + GenAI Architecture** — zero LLM ha
         ├── POST /api/plan
         │         └── Zod Validation + IP Rate Limiter (20 req/min)
         │         └── 30-min Server Cache (city + aqiCategory + profileHash)
-        │         └── Gemini 2.5 Flash (Strict JSON responseSchema)
+        │         └── Gemini (gemini-3.1-flash-lite, Strict JSON responseSchema)
         │
         ├── POST /api/briefing
         │         └── Zod Validation + IP Rate Limiter
-        │         └── Gemini 2.5 Flash (English / Hindi WhatsApp Briefing)
+        │         └── Gemini (gemini-3.1-flash-lite, English / Hindi WhatsApp Briefing)
         │
         └── POST /api/chat
                   └── Zod Validation + Input Sanitization (<=300 chars) + IP Rate Limiter
-                  └── Gemini 2.5 Flash (Context-Grounded Copilot & SmogShift Explainer)
+                  └── Gemini (gemini-3.1-flash-lite, Context-Grounded Copilot & SmogShift Explainer)
 ```
 
 ---
@@ -87,18 +87,18 @@ VayuPariwar uses a **Hybrid Deterministic + GenAI Architecture** — zero LLM ha
 
 - **Framework & Language:** Next.js 15 (App Router), React 19, TypeScript (`strict: true`)
 - **Styling & Visualization:** Tailwind CSS 4, Recharts, Lucide Icons
-- **GenAI & Validation:** `@google/genai` (Gemini 2.5 Flash with `responseSchema` & `systemInstruction`), Zod
+- **GenAI & Validation:** `@google/genai` (`gemini-3.1-flash-lite` default, configurable via `GEMINI_MODEL`, with `responseSchema` & `systemInstruction`), Zod
 - **Live Data Sources:** WAQI (Indian CPCB ground stations) + Open-Meteo Air Quality API (24h forecast & automatic fallback)
-- **Testing & CI:** Vitest, React Testing Library, GitHub Actions
+- **Testing & CI:** Vitest (`7` test files, `53` tests, V8 coverage enforced), React Testing Library, `vitest-axe` automated WCAG audits, GitHub Actions, live Cloud Run smoke script (`npm run smoke`)
 
 ---
 
 ## Security & Accessibility Standards
 
 - **Zero Client-Side Secrets:** `GEMINI_API_KEY` and `WAQI_TOKEN` are accessed strictly inside server-side Next.js Route Handlers.
-- **Security Headers:** Configured in `next.config.ts` (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Content-Security-Policy`).
-- **Rate Limiting & Validation:** Zod validation on every `GET` query and `POST` body; in-memory IP rate limiting (20 AI requests/min) returning HTTP 429 + `Retry-After` on all GenAI routes.
-- **WCAG 2.1 AA:** Semantic landmarks (`<header>`, `<nav>`, `<main>`, `<section>`), logical heading hierarchy (`h1` → `h2` → `h3`), color + icon + text severity labels, native `<button>` controls with `aria-pressed` / `aria-expanded` / `focus-visible:ring`, full keyboard `role="tab"` navigation, and `aria-live="polite"` dynamic regions.
+- **Security Headers:** Configured in `next.config.ts` (`poweredByHeader: false`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Strict-Transport-Security`, `Permissions-Policy`, `Content-Security-Policy`, and `Cache-Control: no-store` on `/api/*`).
+- **Rate Limiting & Validation:** Zod validation on every `GET` query and `POST` body; bounded in-memory IP rate limiting (`60 req/min` on `/api/aqi`, `20 req/min` on all GenAI routes) returning HTTP 429 + `Retry-After`.
+- **WCAG 2.1 AA:** Semantic landmarks (`<header>`, `<nav>`, `<main>`, `<section>`), skip-to-content link, logical heading hierarchy (`h1` → `h2` → `h3`), color + icon + text severity labels, native `<button>` controls with `aria-pressed` / `aria-expanded` / `focus-visible:ring`, full keyboard `role="tab"` navigation, `lang="hi"` on Hindi briefings, `prefers-reduced-motion` support, and `aria-live="polite"` dynamic regions.
 
 ---
 
@@ -113,7 +113,7 @@ VayuPariwar uses a **Hybrid Deterministic + GenAI Architecture** — zero LLM ha
    ```bash
    cp .env.example .env.local
    ```
-   Fill in `GEMINI_API_KEY` (from Google AI Studio) and optionally `WAQI_TOKEN` (from aqicn.org; if omitted, `/api/aqi` automatically falls back to Open-Meteo with a truthful fallback badge).
+   Fill in `GEMINI_API_KEY` (from Google AI Studio), optionally override `GEMINI_MODEL` (defaults to `gemini-3.1-flash-lite`), and optionally set `WAQI_TOKEN` (from aqicn.org; if omitted, `/api/aqi` automatically falls back to Open-Meteo with a truthful fallback badge).
 
 3. **Run the development server:**
    ```bash
@@ -121,10 +121,11 @@ VayuPariwar uses a **Hybrid Deterministic + GenAI Architecture** — zero LLM ha
    ```
    Open [http://localhost:3000](http://localhost:3000).
 
-4. **Verify lint, typecheck, tests, and production build:**
+4. **Verify lint, typecheck, tests, production build, and live smoke checks:**
    ```bash
    npm run lint
    npx tsc --noEmit
-   npm test
+   npm test -- --coverage
    npm run build
+   npm run smoke
    ```

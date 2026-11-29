@@ -1,3 +1,7 @@
+/**
+ * Pure deterministic Indian CPCB National Air Quality Index (NAQI) calculator,
+ * supporting continuous breakpoints, CO unit conversion, and flaky sensor sanitization.
+ */
 import type {
   DataCompleteness,
   NaqiCategory,

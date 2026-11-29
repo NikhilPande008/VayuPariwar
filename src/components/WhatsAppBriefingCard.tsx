@@ -232,7 +232,10 @@ export function WhatsAppBriefingCard({
             {briefingError}
           </p>
         ) : briefingText ? (
-          <div className="whitespace-pre-wrap rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 text-sm leading-relaxed text-slate-900">
+          <div
+            lang={language === "hi" ? "hi" : "en"}
+            className="whitespace-pre-wrap rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 text-sm leading-relaxed text-slate-900"
+          >
             {briefingText}
           </div>
         ) : (

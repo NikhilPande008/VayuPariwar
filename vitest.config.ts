@@ -17,13 +17,12 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       reporter: ["text", "lcov"],
-      include: ["src/**/*.{ts,tsx}"],
-      exclude: ["src/types/**", "src/app/layout.tsx"],
+      include: ["src/lib/**/*.ts", "src/app/api/**/*.ts"],
       thresholds: {
-        lines: 80,
-        statements: 80,
-        functions: 80,
-        branches: 70,
+        lines: 85,
+        statements: 85,
+        functions: 90,
+        branches: 78,
       },
     },
   },

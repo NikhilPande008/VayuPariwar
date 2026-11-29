@@ -1,6 +1,17 @@
 import "@testing-library/jest-dom";
 import { createElement, type ReactNode } from "react";
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
+import type { AxeMatchers } from "vitest-axe";
+import * as matchers from "vitest-axe/matchers";
+
+expect.extend(matchers);
+
+declare module "vitest" {
+  interface Assertion<T> extends AxeMatchers {
+    _typeBrand?: T;
+  }
+  interface AsymmetricMatchersContaining extends AxeMatchers {}
+}
 
 if (typeof globalThis.ResizeObserver === "undefined") {
   class ResizeObserverStub {
@@ -9,6 +20,11 @@ if (typeof globalThis.ResizeObserver === "undefined") {
     disconnect() {}
   }
   globalThis.ResizeObserver = ResizeObserverStub;
+}
+
+if (typeof HTMLCanvasElement !== "undefined") {
+  HTMLCanvasElement.prototype.getContext = (() =>
+    null) as typeof HTMLCanvasElement.prototype.getContext;
 }
 
 vi.mock("recharts", async (importOriginal) => {

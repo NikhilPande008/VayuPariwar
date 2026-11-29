@@ -1,10 +1,13 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { axe } from "vitest-axe";
 import { useState } from "react";
 import { TopContextBar } from "@/components/TopContextBar";
+import { FamilyPlanTab } from "@/components/FamilyPlanTab";
 import { SmogShiftTab } from "@/components/SmogShiftTab";
 import { BriefingChatTab } from "@/components/BriefingChatTab";
+import { WhatsAppBriefingCard } from "@/components/WhatsAppBriefingCard";
 import HomePage from "@/app/page";
 import type {
   AqiApiResponse,
@@ -449,5 +452,151 @@ describe("UI Components — Accessibility, Resilience & Edge Cases", () => {
     await user.click(planTab);
     expect(planTab).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tabpanel")).toHaveAttribute("id", "panel-plan");
+  });
+
+  it("passes vitest-axe automated WCAG accessibility audit for TopContextBar", async () => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <TopContextBar
+        selectedCityId="delhi"
+        onSelectCity={vi.fn()}
+        onUseGeolocation={vi.fn()}
+        geoLoading={false}
+        aqiData={SAMPLE_AQI}
+        aqiLoading={false}
+        aqiError={null}
+        onRetryAqi={vi.fn()}
+        profile={SAMPLE_PROFILE}
+        onProfileChange={vi.fn()}
+      />
+    );
+
+    expect(await axe(container)).toHaveNoViolations();
+
+    await user.click(screen.getByRole("button", { name: /Edit Household/i }));
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("passes vitest-axe automated WCAG accessibility audit for FamilyPlanTab", async () => {
+    const { container } = render(
+      <FamilyPlanTab
+        aqiData={SAMPLE_AQI}
+        plan={{
+          headline: "Plan outdoor errands between 2:00 PM and 5:00 PM today.",
+          memberPlans: [
+            {
+              role: "Daily Commuter",
+              morning: "Wear an N95 mask on morning commute.",
+              afternoon: "Safe window for errands (2:00 PM - 5:00 PM).",
+              evening: "Keep windows closed after 7:00 PM.",
+            },
+          ],
+          homeShieldHacks: [
+            {
+              title: "Wet Mop Floors",
+              action: "Use a damp mop instead of dry sweeping.",
+              costTier: "Zero-Cost",
+              whyItWorks: "Prevents settled PM2.5 dust from resuspending.",
+            },
+          ],
+          impactSummary: "Timing shifts cut peak PM2.5 exposure by 60%.",
+        }}
+        planLoading={false}
+        planError={null}
+        onRetryPlan={vi.fn()}
+      />
+    );
+
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("passes vitest-axe automated WCAG accessibility audit for SmogShiftTab", async () => {
+    const { container } = render(
+      <SmogShiftTab
+        aqiData={SAMPLE_AQI}
+        profile={SAMPLE_PROFILE}
+        toggles={{
+          baselineCommute: "solo_car",
+          selectedCommute: "metro_bus",
+          shiftToSafeWindow: true,
+          indoorHabits: true,
+          personalProtection: true,
+        }}
+        onTogglesChange={vi.fn()}
+        commuteDistanceKm={20}
+        onDistanceChange={vi.fn()}
+      />
+    );
+
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("passes vitest-axe automated WCAG accessibility audit for WhatsAppBriefingCard in English and Hindi (lang=hi)", async () => {
+    const user = userEvent.setup();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: string | URL, init?: RequestInit) => {
+        const body = init?.body ? (JSON.parse(String(init.body)) as { language?: string }) : {};
+        const isHindi = body.language === "hi";
+        return new Response(
+          JSON.stringify({
+            language: isHindi ? "hi" : "en",
+            message: isHindi
+              ? "नमस्ते परिवार! आज सुरक्षित समय दोपहर 2:00 से 5:00 बजे तक है।"
+              : "Hello family! Today's safe window is 2:00 PM - 5:00 PM.",
+          }),
+          { status: 200 }
+        );
+      })
+    );
+
+    const { container } = render(
+      <WhatsAppBriefingCard
+        city="Delhi"
+        sharedContext={{
+          aqiContext: {
+            city: SAMPLE_AQI.city,
+            stationName: SAMPLE_AQI.stationName,
+            measuredAt: SAMPLE_AQI.measuredAt,
+            sourceType: SAMPLE_AQI.sourceType,
+            aqi: SAMPLE_AQI.naqi.aqi,
+            category: SAMPLE_AQI.naqi.category,
+            primaryPollutant: SAMPLE_AQI.naqi.primaryPollutant,
+            pm25: SAMPLE_AQI.pollutants.pm25 ?? undefined,
+            pm10: SAMPLE_AQI.pollutants.pm10 ?? undefined,
+            bestWindow: SAMPLE_AQI.safeWindow.bestWindow,
+            peakWindow: SAMPLE_AQI.safeWindow.peakWindow,
+            reductionPercent: SAMPLE_AQI.safeWindow.reductionPercent,
+          },
+          profile: SAMPLE_PROFILE,
+          smogShift: {
+            pm25ReductionPercent: 52,
+            co2AvoidedKgPerDay: 3.0,
+            selectedCommute: "metro_bus",
+            shiftToSafeWindow: true,
+            indoorHabits: true,
+            personalProtection: true,
+          },
+        }}
+      />
+    );
+
+    // English state
+    await user.click(
+      screen.getByRole("button", { name: /Generate English Briefing/i })
+    );
+    const enMsg = await screen.findByText(/Today's safe window is 2:00 PM/i);
+    expect(enMsg).toHaveAttribute("lang", "en");
+    expect(await axe(container)).toHaveNoViolations();
+
+    // Hindi state (lang="hi")
+    await user.click(screen.getByRole("button", { name: /हिन्दी \(Hindi\)/i }));
+    await user.click(
+      screen.getByRole("button", { name: /Generate Hindi Briefing/i })
+    );
+    const hiMsg = await screen.findByText(/नमस्ते परिवार/i);
+    expect(hiMsg).toHaveAttribute("lang", "hi");
+    expect(await axe(container)).toHaveNoViolations();
   });
 });

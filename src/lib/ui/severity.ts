@@ -1,3 +1,7 @@
+/**
+ * WCAG 2.1 AA severity style mappings (color + icon + text) for CPCB NAQI categories
+ * and Indian locale timestamp formatting.
+ */
 import type { NaqiCategory } from "@/types";
 
 export interface SeverityStyle {

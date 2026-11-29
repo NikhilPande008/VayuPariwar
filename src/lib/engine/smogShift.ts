@@ -1,3 +1,7 @@
+/**
+ * Pure deterministic SmogShift simulator computing personal PM2.5 inhalation reduction (%)
+ * and India-specific daily community CO2 emissions avoided (kg/day).
+ */
 import type { CommuteMode, SmogShiftResult, SmogShiftToggles } from "@/types";
 
 /**

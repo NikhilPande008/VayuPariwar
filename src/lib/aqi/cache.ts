@@ -1,3 +1,6 @@
+/**
+ * Bounded in-memory TTL caches for /api/aqi (15-min) and /api/plan (30-min) server responses.
+ */
 import type { AqiApiResponse, FamilyPlanResponse } from "@/types";
 
 interface CacheEntry<T> {

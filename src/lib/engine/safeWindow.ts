@@ -1,3 +1,7 @@
+/**
+ * Pure deterministic 3-hour sliding-window detector identifying the cleanest waking window
+ * (06:00-21:00) and peak inversion hours from 24-hour PM2.5 forecasts.
+ */
 import type {
   HourlyAqiPoint,
   HourlyAqiPointInput,

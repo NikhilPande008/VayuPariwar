@@ -1,3 +1,6 @@
+/**
+ * Supported major Indian cities catalog with coordinates and case-insensitive lookup helper.
+ */
 export interface IndianCity {
   id: string;
   name: string;
