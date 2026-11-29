@@ -11,6 +11,7 @@ import type {
   SmogShiftToggles,
 } from "@/types";
 import { calculateSmogShift } from "@/lib/engine/smogShift";
+import { buildAqiContext } from "@/lib/ui/vayuClient";
 import { WhatsAppBriefingCard } from "@/components/WhatsAppBriefingCard";
 import { FamilyCopilotCard } from "@/components/FamilyCopilotCard";
 
@@ -40,20 +41,7 @@ export function BriefingChatTab({
     );
 
     return {
-      aqiContext: {
-        city: aqiData.city,
-        stationName: aqiData.stationName,
-        measuredAt: aqiData.measuredAt,
-        sourceType: aqiData.sourceType,
-        aqi: aqiData.naqi.aqi,
-        category: aqiData.naqi.category,
-        primaryPollutant: aqiData.naqi.primaryPollutant,
-        pm25: aqiData.pollutants.pm25 ?? undefined,
-        pm10: aqiData.pollutants.pm10 ?? undefined,
-        bestWindow: aqiData.safeWindow.bestWindow,
-        peakWindow: aqiData.safeWindow.peakWindow,
-        reductionPercent: aqiData.safeWindow.reductionPercent,
-      },
+      aqiContext: buildAqiContext(aqiData),
       profile,
       smogShift: {
         pm25ReductionPercent: shift.pm25ReductionPercent,

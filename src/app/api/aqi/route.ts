@@ -15,6 +15,10 @@ import { detectSafeWindow } from "@/lib/engine/safeWindow";
 import { aqiRateLimiter, getClientIp } from "@/lib/validation/rateLimit";
 import { aqiQuerySchema } from "@/lib/validation/schemas";
 
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, max-age=0",
+} as const;
+
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const clientIp = getClientIp(request);
   const limit = aqiRateLimiter.check(clientIp);
@@ -27,6 +31,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       {
         status: 429,
         headers: {
+          ...NO_STORE_HEADERS,
           "Retry-After": String(Math.ceil(limit.resetInMs / 1000)),
         },
       }
@@ -40,7 +45,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     lon: searchParams.get("lon") ?? undefined,
   };
 
-  // Default to Delhi if no params are provided? No: validate strictly, or resolve known city.
   const parsed = aqiQuerySchema.safeParse(rawQuery);
   if (!parsed.success) {
     return NextResponse.json(
@@ -48,7 +52,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         error: "Invalid query parameters.",
         details: parsed.error.flatten().fieldErrors,
       },
-      { status: 400 }
+      { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -60,24 +64,17 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const matched = findCityByIdOrName(parsed.data.city);
     if (matched) {
       cityName = matched.name;
-      if (lat === undefined || lon === undefined) {
-        lat = matched.lat;
-        lon = matched.lon;
-      }
-    } else if (lat === undefined || lon === undefined) {
-      return NextResponse.json(
-        {
-          error: `Unknown city "${parsed.data.city}". Provide lat & lon coordinates or select one of: ${INDIAN_CITIES.map((c) => c.name).join(", ")}.`,
-        },
-        { status: 400 }
-      );
+      lat = lat ?? matched.lat;
+      lon = lon ?? matched.lon;
     }
   }
 
   if (lat === undefined || lon === undefined) {
     return NextResponse.json(
-      { error: "Both lat and lon coordinates are required." },
-      { status: 400 }
+      {
+        error: `Unknown city "${parsed.data.city ?? ""}". Provide lat & lon coordinates or select one of: ${INDIAN_CITIES.map((c) => c.name).join(", ")}.`,
+      },
+      { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -85,9 +82,16 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const cacheKey = `${lat.toFixed(2)},${lon.toFixed(2)}`;
   const cached = aqiCache.get(cacheKey);
   if (cached) {
-    return NextResponse.json(cached, {
+    const projectedCached: AqiApiResponse = {
+      ...cached,
+      city: cityName,
+      ...(cached.sourceType === "fallback_model"
+        ? { stationName: `${cityName} (Open-Meteo Air Quality Model)` }
+        : {}),
+    };
+    return NextResponse.json(projectedCached, {
       status: 200,
-      headers: { "X-Cache": "HIT" },
+      headers: { ...NO_STORE_HEADERS, "X-Cache": "HIT" },
     });
   }
 
@@ -109,12 +113,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
             "Unable to fetch live air quality readings from CPCB/WAQI or Open-Meteo. Please retry shortly.",
           code: "AQI_SOURCES_UNAVAILABLE",
         },
-        { status: 503 }
+        { status: 503, headers: NO_STORE_HEADERS }
       );
     }
 
-    // If Open-Meteo hourly forecast failed but WAQI succeeded, synthesize minimal 3-hour window?
-    // No — truthful UI requires real hourly forecast; if Open-Meteo failed, fail truthfully with 503.
     if (!openMeteo) {
       return NextResponse.json(
         {
@@ -122,7 +124,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
             "Hourly forecast service (Open-Meteo) is temporarily unavailable. Please retry.",
           code: "FORECAST_UNAVAILABLE",
         },
-        { status: 503 }
+        { status: 503, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -141,7 +143,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
           error: naqiOutcome.error.message,
           code: naqiOutcome.error.code,
         },
-        { status: 503 }
+        { status: 503, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -170,14 +172,15 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
     return NextResponse.json(payload, {
       status: 200,
-      headers: { "X-Cache": "MISS" },
+      headers: { ...NO_STORE_HEADERS, "X-Cache": "MISS" },
     });
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Unexpected error fetching AQI data.";
+  } catch {
     return NextResponse.json(
-      { error: message, code: "AQI_INTERNAL_ERROR" },
-      { status: 503 }
+      {
+        error: "Unexpected error fetching live air quality data.",
+        code: "AQI_INTERNAL_ERROR",
+      },
+      { status: 503, headers: NO_STORE_HEADERS }
     );
   }
 }

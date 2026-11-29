@@ -106,7 +106,7 @@ describe("naqi — Indian CPCB National AQI Calculator", () => {
       expect(result.dataCompleteness).toBe("complete");
     });
 
-    it("flags dataCompleteness=partial when fewer than 3 valid pollutants are available", () => {
+    it("flags dataCompleteness=partial when fewer than 3 valid pollutants are available or no particulate (PM2.5/PM10) is present", () => {
       const result = calculateNaqi({
         pm25: 55,
         pm10: 360,
@@ -115,6 +115,13 @@ describe("naqi — Indian CPCB National AQI Calculator", () => {
       expect(result.primaryPollutant).toBe("pm10");
       expect(result.category).toBe("Very Poor");
       expect(result.dataCompleteness).toBe("partial");
+
+      const gasesOnly = calculateNaqi({
+        no2: 60,
+        o3: 80,
+        co: 1.5,
+      });
+      expect(gasesOnly.dataCompleteness).toBe("partial");
     });
 
     it("sanitizes flaky null, undefined, NaN, and negative sensor values", () => {

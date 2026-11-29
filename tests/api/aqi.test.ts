@@ -1,9 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { GET } from "@/app/api/aqi/route";
-import { aqiCache } from "@/lib/aqi/cache";
-import { fetchWaqiStation, fetchWithTimeout } from "@/lib/aqi/clients";
-import { aqiRateLimiter, IpRateLimiter } from "@/lib/validation/rateLimit";
+import { aqiCache, TtlCache } from "@/lib/aqi/cache";
+import {
+  EXTERNAL_FETCH_TIMEOUT_MS,
+  fetchOpenMeteoAirQuality,
+  fetchWaqiStation,
+  fetchWithTimeout,
+  usAqiToPm10UgM3,
+  usAqiToPm25UgM3,
+} from "@/lib/aqi/clients";
+import {
+  aqiRateLimiter,
+  getClientIp,
+  IpRateLimiter,
+} from "@/lib/validation/rateLimit";
 
 function makeOpenMeteoPayload() {
   const times = Array.from(
@@ -252,5 +263,149 @@ describe("GET /api/aqi — Live Data Layer & Resilience", () => {
     );
     expect(res429.status).toBe(429);
     expect(res429.headers.get("Retry-After")).toBeTruthy();
+  });
+
+  it("covers TtlCache expiry/eviction, IpRateLimiter window pruning, client IP headers, and WAQI/Open-Meteo edge cases", async () => {
+    expect(EXTERNAL_FETCH_TIMEOUT_MS).toBe(5000);
+    expect(usAqiToPm25UgM3(25)).toBe(6);
+    expect(usAqiToPm25UgM3(450)).toBeGreaterThan(350);
+    expect(usAqiToPm10UgM3(40)).toBe(43.2);
+    expect(usAqiToPm10UgM3(450)).toBeGreaterThan(505);
+
+    // TtlCache expiry, eviction, and size()
+    const miniCache = new TtlCache<string>(1000, 2);
+    miniCache.set("k1", "v1", 1000, 100);
+    miniCache.set("k2", "v2", 1000, 200);
+    expect(miniCache.size()).toBe(2);
+    miniCache.set("k3", "v3", 1000, 300);
+    expect(miniCache.size()).toBe(2);
+    expect(miniCache.get("k1", 350)).toBeUndefined();
+    expect(miniCache.get("k2", 1500)).toBeUndefined(); // expired
+
+    // IpRateLimiter expired key pruning and getClientIp fallbacks
+    const prunable = new IpRateLimiter(3, 1000, 2);
+    prunable.check("1.1.1.1", 100);
+    prunable.check("2.2.2.2", 200);
+    prunable.check("3.3.3.3", 2000); // prunes expired 1.1.1.1 & 2.2.2.2
+    expect(prunable.size()).toBe(1);
+
+    const realIpReq = new NextRequest("http://localhost:3000/api/aqi", {
+      headers: { "x-real-ip": " 198.51.100.9 " },
+    });
+    expect(getClientIp(realIpReq)).toBe("198.51.100.9");
+    expect(getClientIp(new NextRequest("http://localhost:3000/api/aqi"))).toBe(
+      "local"
+    );
+
+    // Unknown city without coordinates -> 400
+    const unknownCityRes = await GET(
+      new NextRequest("http://localhost:3000/api/aqi?city=Atlantis")
+    );
+    expect(unknownCityRes.status).toBe(400);
+
+    // WAQI missing token returns null immediately
+    expect(await fetchWaqiStation(28.6, 77.2, "")).toBeNull();
+
+    // WAQI status !== "ok" returns null
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ status: "error" }), { status: 200 }))
+    );
+    expect(await fetchWaqiStation(28.6, 77.2, "token")).toBeNull();
+
+    // Open-Meteo HTTP 500, malformed schema, and all-null hourly array throw cleanly
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("Error", { status: 502 }))
+    );
+    await expect(fetchOpenMeteoAirQuality(28.6, 77.2)).rejects.toThrow(/HTTP 502/);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ bad: true }), { status: 200 }))
+    );
+    await expect(fetchOpenMeteoAirQuality(28.6, 77.2)).rejects.toThrow(/schema/);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            current: { time: "2026-11-22T12:00Z", pm2_5: 50 },
+            hourly: { time: ["2026-11-22T00:00"], pm2_5: [null] },
+          }),
+          { status: 200 }
+        )
+      )
+    );
+    await expect(fetchOpenMeteoAirQuality(28.6, 77.2)).rejects.toThrow(
+      /no valid hourly/
+    );
+  });
+
+  it("handles FORECAST_UNAVAILABLE (503), NO_VALID_POLLUTANTS (503), and preserves caller city label on coordinate cache HIT", async () => {
+    process.env.WAQI_TOKEN = "test-waqi-token";
+
+    // 1. WAQI succeeds but Open-Meteo fails -> 503 FORECAST_UNAVAILABLE
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL) => {
+        if (String(input).includes("api.waqi.info")) {
+          return new Response(JSON.stringify(makeFreshWaqiPayload()), {
+            status: 200,
+          });
+        }
+        return new Response("Down", { status: 503 });
+      })
+    );
+    const forecastDown = await GET(
+      new NextRequest("http://localhost:3000/api/aqi?city=gurugram")
+    );
+    expect(forecastDown.status).toBe(503);
+    expect((await forecastDown.json()).code).toBe("FORECAST_UNAVAILABLE");
+
+    // 2. WAQI disabled + Open-Meteo current pollutants all null -> 503 NO_VALID_POLLUTANTS
+    process.env.WAQI_TOKEN = "";
+    const nullCurrentPayload = {
+      ...makeOpenMeteoPayload(),
+      current: {
+        time: "2026-11-22T12:00",
+        pm2_5: null,
+        pm10: null,
+        nitrogen_dioxide: null,
+        ozone: null,
+        carbon_monoxide: null,
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(nullCurrentPayload), { status: 200 }))
+    );
+    const noPollutants = await GET(
+      new NextRequest("http://localhost:3000/api/aqi?city=noida")
+    );
+    expect(noPollutants.status).toBe(503);
+    expect((await noPollutants.json()).code).toBe("NO_VALID_POLLUTANTS");
+
+    // 3. Cross-caller coordinate cache HIT projects caller's city name (never leaks Current Location into Delhi)
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(makeOpenMeteoPayload()), { status: 200 }))
+    );
+    const geoRes = await GET(
+      new NextRequest(
+        "http://localhost:3000/api/aqi?lat=28.6139&lon=77.209&city=Current%20Location"
+      )
+    );
+    expect(geoRes.status).toBe(200);
+    expect((await geoRes.json()).city).toBe("Current Location");
+
+    const delhiHit = await GET(
+      new NextRequest("http://localhost:3000/api/aqi?city=delhi")
+    );
+    expect(delhiHit.headers.get("X-Cache")).toBe("HIT");
+    const delhiBody = await delhiHit.json();
+    expect(delhiBody.city).toBe("Delhi");
+    expect(delhiBody.stationName).toBe("Delhi (Open-Meteo Air Quality Model)");
   });
 });

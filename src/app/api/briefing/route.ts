@@ -3,11 +3,8 @@
  * with Zod validation and IP rate limiting.
  */
 import { NextRequest, NextResponse } from "next/server";
-import {
-  GeminiApiError,
-  GeminiConfigError,
-  generateWhatsAppBriefing,
-} from "@/lib/ai/gemini";
+import { generateWhatsAppBriefing } from "@/lib/ai/gemini";
+import { NO_STORE_HEADERS, toAiErrorResponse } from "@/lib/ai/httpError";
 import { aiRateLimiter, getClientIp } from "@/lib/validation/rateLimit";
 import { briefingRequestSchema } from "@/lib/validation/schemas";
 
@@ -23,6 +20,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       {
         status: 429,
         headers: {
+          ...NO_STORE_HEADERS,
           "Retry-After": String(Math.ceil(limit.resetInMs / 1000)),
         },
       }
@@ -35,7 +33,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   } catch {
     return NextResponse.json(
       { error: "Invalid JSON request body." },
-      { status: 400 }
+      { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -46,36 +44,17 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         error: "Invalid request payload.",
         details: parsed.error.flatten().fieldErrors,
       },
-      { status: 400 }
+      { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
   try {
     const briefing = await generateWhatsAppBriefing(parsed.data);
-    return NextResponse.json(briefing, { status: 200 });
+    return NextResponse.json(briefing, {
+      status: 200,
+      headers: NO_STORE_HEADERS,
+    });
   } catch (err) {
-    if (err instanceof GeminiConfigError) {
-      return NextResponse.json(
-        { error: err.message, code: err.code },
-        { status: err.status }
-      );
-    }
-    if (err instanceof GeminiApiError) {
-      return NextResponse.json(
-        { error: err.message, code: err.code },
-        {
-          status: err.status,
-          ...(err.status === 429 ? { headers: { "Retry-After": "30" } } : {}),
-        }
-      );
-    }
-    const message =
-      err instanceof Error
-        ? err.message
-        : "Failed to generate WhatsApp family briefing.";
-    return NextResponse.json(
-      { error: message, code: "AI_GENERATION_FAILED" },
-      { status: 502 }
-    );
+    return toAiErrorResponse(err, "Failed to generate WhatsApp family briefing.");
   }
 }

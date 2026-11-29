@@ -28,7 +28,7 @@ function assert(condition, message) {
 }
 
 async function runSmokeTests() {
-  console.log(`[smoke] Target URL: ${BASE_URL}`);
+  process.stdout.write(`[smoke] Target URL: ${BASE_URL}\n`);
 
   // 1. GET / — HTTP 200 + security headers + no x-powered-by
   const rootRes = await fetchWithTimeout(`${BASE_URL}/`);
@@ -69,7 +69,7 @@ async function runSmokeTests() {
     !rootRes.headers.has("x-powered-by"),
     `GET / must not expose x-powered-by header (got "${rootRes.headers.get("x-powered-by")}")`
   );
-  console.log("[smoke] PASS 1/3: GET / security headers verified");
+  process.stdout.write("[smoke] PASS 1/3: GET / security headers verified\n");
 
   // 2. GET /api/aqi?city=Pune — HTTP 200 + cache-control: no-store + valid JSON payload
   const aqiRes = await fetchWithTimeout(`${BASE_URL}/api/aqi?city=Pune`);
@@ -105,7 +105,7 @@ async function runSmokeTests() {
     Array.isArray(hourlyForecast) && hourlyForecast.length > 0,
     "GET /api/aqi?city=Pune missing hourlyForecast / hourly array"
   );
-  console.log("[smoke] PASS 2/3: GET /api/aqi?city=Pune payload verified");
+  process.stdout.write("[smoke] PASS 2/3: GET /api/aqi?city=Pune payload verified\n");
 
   // 3. GET /api/aqi?city= — HTTP 400 validation error
   const invalidRes = await fetchWithTimeout(`${BASE_URL}/api/aqi?city=`);
@@ -113,14 +113,14 @@ async function runSmokeTests() {
     invalidRes.status === 400,
     `GET /api/aqi?city= expected status 400, got ${invalidRes.status}`
   );
-  console.log("[smoke] PASS 3/3: GET /api/aqi?city= validation 400 verified");
+  process.stdout.write("[smoke] PASS 3/3: GET /api/aqi?city= validation 400 verified\n");
 
-  console.log("[smoke] All smoke checks passed.");
+  process.stdout.write("[smoke] All smoke checks passed.\n");
 }
 
 runSmokeTests().catch((err) => {
-  console.error(
-    `[smoke] FAILED: ${err instanceof Error ? err.message : String(err)}`
+  process.stderr.write(
+    `[smoke] FAILED: ${err instanceof Error ? err.message : String(err)}\n`
   );
   process.exit(1);
 });

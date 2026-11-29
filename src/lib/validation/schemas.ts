@@ -73,8 +73,8 @@ export const aqiContextSchema = z.object({
   aqi: z.number().min(0).max(500),
   category: naqiCategorySchema,
   primaryPollutant: z.enum(["pm25", "pm10", "no2", "o3", "co"]),
-  pm25: z.number().min(0).max(2000).optional(),
-  pm10: z.number().min(0).max(3000).optional(),
+  pm25: z.number().min(0).max(2000).nullish(),
+  pm10: z.number().min(0).max(3000).nullish(),
   bestWindow: timeWindowSchema,
   peakWindow: timeWindowSchema,
   reductionPercent: z.number().min(0).max(100),
@@ -128,12 +128,16 @@ export const briefingRequestSchema = z.object({
 });
 
 /**
- * Strips ASCII control tokens, zero-width characters, and common prompt-injection delimiters.
+ * Strips ASCII control tokens, zero-width/bidi-override characters, role tags, and prompt-injection delimiters.
  */
 export function sanitizeUserText(input: string): string {
   return input
-    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g, " ")
+    .replace(
+      /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\u202A-\u202E\u2066-\u2069\uFEFF]/g,
+      " "
+    )
     .replace(/<\|.*?\|>/g, " ")
+    .replace(/<\/?(?:system|assistant|developer|instruction|user_query)\b[^>]*>/gi, " ")
     .replace(/```+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -142,6 +146,7 @@ export function sanitizeUserText(input: string): string {
 export const chatRequestSchema = z.object({
   message: z
     .string()
+    .max(1000, "Message must be 300 characters or fewer.")
     .transform((val) => sanitizeUserText(val))
     .pipe(
       z

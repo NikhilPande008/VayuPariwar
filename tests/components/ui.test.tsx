@@ -599,4 +599,94 @@ describe("UI Components — Accessibility, Resilience & Edge Cases", () => {
     expect(hiMsg).toHaveAttribute("lang", "hi");
     expect(await axe(container)).toHaveNoViolations();
   });
+
+  it("handles SmogShift AI explainer, FamilyPlanTab error retry, and FamilyCopilotCard Q&A + vitest-axe audit", async () => {
+    const user = userEvent.setup();
+    const onRetryPlan = vi.fn();
+
+    render(
+      <FamilyPlanTab
+        aqiData={SAMPLE_AQI}
+        plan={null}
+        planLoading={false}
+        planError="Gemini quota exceeded temporarily."
+        onRetryPlan={onRetryPlan}
+      />
+    );
+    expect(
+      screen.getByText("AI Family Plan Temporarily Unavailable")
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Retry Plan/i }));
+    expect(onRetryPlan).toHaveBeenCalledTimes(1);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: string | URL, init?: RequestInit) => {
+        const parsed = init?.body
+          ? (JSON.parse(String(init.body)) as { mode?: string })
+          : {};
+        if (parsed.mode === "smogshift_explain") {
+          return new Response(
+            JSON.stringify({
+              reply: "Switching to Metro cuts 3.00 kg CO2/day and wearing N95 cuts PM2.5 intake.",
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            reply: "Keep outdoor park play inside the 2:00 PM - 5:00 PM safe window.",
+          }),
+          { status: 200 }
+        );
+      })
+    );
+
+    render(
+      <SmogShiftTab
+        aqiData={SAMPLE_AQI}
+        profile={SAMPLE_PROFILE}
+        toggles={{
+          baselineCommute: "solo_car",
+          selectedCommute: "metro_bus",
+          shiftToSafeWindow: true,
+          indoorHabits: true,
+          personalProtection: true,
+        }}
+        onTogglesChange={vi.fn()}
+        commuteDistanceKm={20}
+        onDistanceChange={vi.fn()}
+      />
+    );
+    await user.click(
+      screen.getByRole("button", { name: /Explain Active Choices/i })
+    );
+    await screen.findByText(/Switching to Metro cuts 3\.00 kg CO2\/day/i);
+
+    const { container } = render(
+      <BriefingChatTab
+        aqiData={SAMPLE_AQI}
+        profile={SAMPLE_PROFILE}
+        toggles={{
+          baselineCommute: "solo_car",
+          selectedCommute: "metro_bus",
+          shiftToSafeWindow: true,
+          indoorHabits: false,
+          personalProtection: true,
+        }}
+        commuteDistanceKm={20}
+      />
+    );
+
+    expect(await axe(container)).toHaveNoViolations();
+
+    const input = screen.getByLabelText(/Ask VayuPariwar a question/i);
+    await user.type(input, "Can kids play outside today?");
+    await user.click(screen.getByRole("button", { name: /^Ask$/i }));
+
+    await screen.findByText(
+      /Keep outdoor park play inside the 2:00 PM - 5:00 PM safe window/i
+    );
+    expect(await axe(container)).toHaveNoViolations();
+  });
 });

@@ -4,13 +4,14 @@ const generateContentMock = vi.fn();
 
 vi.mock("@google/genai", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@google/genai")>();
+  class MockGoogleGenAI {
+    models = {
+      generateContent: generateContentMock,
+    };
+  }
   return {
     ...actual,
-    GoogleGenAI: vi.fn().mockImplementation(() => ({
-      models: {
-        generateContent: generateContentMock,
-      },
-    })),
+    GoogleGenAI: MockGoogleGenAI,
   };
 });
 
@@ -24,6 +25,8 @@ import {
   parseJsonSafely,
   withTimeout,
 } from "@/lib/ai/gemini";
+import { toAiErrorResponse } from "@/lib/ai/httpError";
+import { buildChatUserPrompt, buildPlanCacheKey } from "@/lib/ai/prompts";
 
 const BASE_CONTEXT = {
   city: "Delhi",
@@ -162,5 +165,84 @@ describe("gemini.ts — Error Classification, Timeouts, Parsing & SDK Orchestrat
       profile: BASE_PROFILE,
     });
     expect(chat.reply).toContain("2 PM");
+  });
+
+  it("rejects invalid Gemini response schemas, isolates <user_query> prompts, and masks internal exceptions in toAiErrorResponse", async () => {
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({ headline: "Incomplete plan" }),
+    });
+    await expect(
+      generateFamilyPlan({ aqiContext: BASE_CONTEXT, profile: BASE_PROFILE })
+    ).rejects.toMatchObject({ code: "AI_INVALID_RESPONSE", status: 502 });
+
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({ message: "   " }),
+    });
+    await expect(
+      generateWhatsAppBriefing({
+        language: "en",
+        aqiContext: BASE_CONTEXT,
+        profile: BASE_PROFILE,
+      })
+    ).rejects.toMatchObject({ code: "AI_INVALID_RESPONSE", status: 502 });
+
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({ reply: "" }),
+    });
+    await expect(
+      generateCopilotReply({
+        message: "Explain choices",
+        mode: "smogshift_explain",
+        aqiContext: BASE_CONTEXT,
+        profile: BASE_PROFILE,
+      })
+    ).rejects.toMatchObject({ code: "AI_INVALID_RESPONSE", status: 502 });
+
+    generateContentMock.mockRejectedValueOnce(new Error("429 RESOURCE_EXHAUSTED"));
+    await expect(
+      generateWhatsAppBriefing({
+        language: "en",
+        aqiContext: BASE_CONTEXT,
+        profile: BASE_PROFILE,
+      })
+    ).rejects.toMatchObject({ code: "AI_RATE_LIMITED", status: 429 });
+
+    generateContentMock.mockRejectedValueOnce(new Error("Upstream connection reset"));
+    await expect(
+      generateCopilotReply({
+        message: "Check AQI",
+        mode: "copilot",
+        aqiContext: BASE_CONTEXT,
+        profile: BASE_PROFILE,
+      })
+    ).rejects.toMatchObject({ code: "AI_GENERATION_FAILED", status: 502 });
+
+    const explainPrompt = buildChatUserPrompt({
+      message: "Explain active choices",
+      mode: "smogshift_explain",
+      aqiContext: BASE_CONTEXT,
+      profile: BASE_PROFILE,
+    });
+    expect(explainPrompt).toContain("<user_query>Explain active choices</user_query>");
+
+    // Different stations under "Current Location" produce distinct plan cache keys
+    const key1 = buildPlanCacheKey(
+      { ...BASE_CONTEXT, city: "Current Location", stationName: "Pune Station" },
+      BASE_PROFILE
+    );
+    const key2 = buildPlanCacheKey(
+      { ...BASE_CONTEXT, city: "Current Location", stationName: "Kolkata Station" },
+      BASE_PROFILE
+    );
+    expect(key1).not.toBe(key2);
+
+    const maskedRes = toAiErrorResponse(
+      new Error("Internal SDK stack detail"),
+      "Safe generic error."
+    );
+    expect(maskedRes.status).toBe(502);
+    const maskedBody = (await maskedRes.json()) as { error: string; code: string };
+    expect(maskedBody.error).toBe("Safe generic error.");
+    expect(maskedBody.code).toBe("AI_GENERATION_FAILED");
   });
 });

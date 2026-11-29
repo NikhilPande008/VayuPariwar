@@ -6,6 +6,11 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { MessageSquare, Send } from "lucide-react";
+import {
+  getErrorMessage,
+  isAbortError,
+  readJsonSafely,
+} from "@/lib/ui/vayuClient";
 import type {
   AqiContextInput,
   SmogShiftSummaryInput,
@@ -44,6 +49,8 @@ export function FamilyCopilotCard({
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const msgSeqRef = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -61,11 +68,14 @@ export function FamilyCopilotCard({
 
     setChatError(null);
     setChatLoading(true);
+    msgSeqRef.current += 1;
+    const userId = `user-${msgSeqRef.current}`;
     setMessages((prev) => [
       ...prev,
-      { id: `user-${Date.now()}`, sender: "user", text: trimmed },
+      { id: userId, sender: "user", text: trimmed },
     ]);
     setInput("");
+    inputRef.current?.focus();
 
     try {
       const response = await fetch("/api/chat", {
@@ -79,31 +89,28 @@ export function FamilyCopilotCard({
         }),
       });
 
-      const data = (await response.json()) as { reply?: string; error?: string };
+      const data = await readJsonSafely<{ reply?: string; error?: string }>(
+        response
+      );
       if (controller.signal.aborted) return;
-      const replyText = data.reply;
+      const replyText = data?.reply;
       if (!response.ok || !replyText) {
-        throw new Error(data.error ?? "Copilot could not answer right now.");
+        throw new Error(data?.error ?? "Copilot could not answer right now.");
       }
 
+      msgSeqRef.current += 1;
+      const assistantId = `assistant-${msgSeqRef.current}`;
       setMessages((prev) => [
         ...prev,
         {
-          id: `assistant-${Date.now()}`,
+          id: assistantId,
           sender: "assistant",
           text: replyText,
         },
       ]);
     } catch (err) {
-      if (
-        controller.signal.aborted ||
-        (err instanceof Error && err.name === "AbortError")
-      ) {
-        return;
-      }
-      setChatError(
-        err instanceof Error ? err.message : "Failed to reach Copilot."
-      );
+      if (isAbortError(err, controller.signal)) return;
+      setChatError(getErrorMessage(err, "Failed to reach Copilot."));
     } finally {
       if (!controller.signal.aborted) {
         setChatLoading(false);
@@ -153,7 +160,7 @@ export function FamilyCopilotCard({
         className="mt-4 flex-1 space-y-3 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3.5 min-h-48 max-h-72"
       >
         {messages.length === 0 ? (
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-600">
             Ask a follow-up question about outdoor timing, kids&apos; play,
             seniors&apos; walks, or indoor air care.
           </p>
@@ -193,13 +200,14 @@ export function FamilyCopilotCard({
             Ask VayuPariwar a question
           </label>
           <input
+            ref={inputRef}
             id="copilot-input"
             type="text"
             maxLength={300}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask about outdoor walks, kids, masks, or ventilation..."
-            className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus-visible:border-teal-600 focus-visible:ring-2 focus-visible:ring-teal-600/20 focus-visible:outline-none"
+            className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-500 focus-visible:border-teal-600 focus-visible:ring-2 focus-visible:ring-teal-600/20 focus-visible:outline-none"
           />
           <button
             type="submit"
@@ -210,7 +218,7 @@ export function FamilyCopilotCard({
             <span>Ask</span>
           </button>
         </div>
-        <div className="flex justify-between text-[11px] text-slate-500">
+        <div className="flex justify-between text-[11px] text-slate-600">
           <span>Grounded in live station data &middot; Non-medical guidance</span>
           <span>{input.length}/300</span>
         </div>

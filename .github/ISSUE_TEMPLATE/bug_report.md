@@ -14,4 +14,4 @@ Describe what happened and what you expected.
 
 ### Environment
 - Browser / OS:
-- City / Source badge (`Live CPCB / WAQI` vs `Fallback: Open-Meteo Model`):
+- City / Source badge (`Live CPCB / WAQI Station` vs `Fallback: Open-Meteo Model`):

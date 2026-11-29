@@ -1,14 +1,11 @@
 /**
  * POST /api/plan — Validates household & live AQI context, enforces IP rate limiting and 30-min caching,
- * and returns a schema-constrained Gemini 2.5 Flash Safe-Window Family Plan + Home Shield hacks.
+ * and returns a schema-constrained Gemini (gemini-3.1-flash-lite) Safe-Window Family Plan + Home Shield hacks.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { planCache } from "@/lib/aqi/cache";
-import {
-  GeminiApiError,
-  GeminiConfigError,
-  generateFamilyPlan,
-} from "@/lib/ai/gemini";
+import { generateFamilyPlan } from "@/lib/ai/gemini";
+import { NO_STORE_HEADERS, toAiErrorResponse } from "@/lib/ai/httpError";
 import { buildPlanCacheKey } from "@/lib/ai/prompts";
 import { aiRateLimiter, getClientIp } from "@/lib/validation/rateLimit";
 import { planRequestSchema } from "@/lib/validation/schemas";
@@ -25,6 +22,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       {
         status: 429,
         headers: {
+          ...NO_STORE_HEADERS,
           "Retry-After": String(Math.ceil(limit.resetInMs / 1000)),
         },
       }
@@ -37,7 +35,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   } catch {
     return NextResponse.json(
       { error: "Invalid JSON request body." },
-      { status: 400 }
+      { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -48,7 +46,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         error: "Invalid request payload.",
         details: parsed.error.flatten().fieldErrors,
       },
-      { status: 400 }
+      { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -60,7 +58,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (cached) {
     return NextResponse.json(cached, {
       status: 200,
-      headers: { "X-Cache": "HIT" },
+      headers: { ...NO_STORE_HEADERS, "X-Cache": "HIT" },
     });
   }
 
@@ -69,31 +67,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     planCache.set(cacheKey, plan);
     return NextResponse.json(plan, {
       status: 200,
-      headers: { "X-Cache": "MISS" },
+      headers: { ...NO_STORE_HEADERS, "X-Cache": "MISS" },
     });
   } catch (err) {
-    if (err instanceof GeminiConfigError) {
-      return NextResponse.json(
-        { error: err.message, code: err.code },
-        { status: err.status }
-      );
-    }
-    if (err instanceof GeminiApiError) {
-      return NextResponse.json(
-        { error: err.message, code: err.code },
-        {
-          status: err.status,
-          ...(err.status === 429 ? { headers: { "Retry-After": "30" } } : {}),
-        }
-      );
-    }
-    const message =
-      err instanceof Error
-        ? err.message
-        : "Failed to generate personalized family plan.";
-    return NextResponse.json(
-      { error: message, code: "AI_GENERATION_FAILED" },
-      { status: 502 }
+    return toAiErrorResponse(
+      err,
+      "Failed to generate personalized family plan."
     );
   }
 }

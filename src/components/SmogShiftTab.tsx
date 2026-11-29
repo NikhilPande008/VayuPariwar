@@ -12,6 +12,12 @@ import type {
   SmogShiftToggles,
 } from "@/types";
 import { calculateSmogShift } from "@/lib/engine/smogShift";
+import {
+  buildAqiContext,
+  getErrorMessage,
+  isAbortError,
+  readJsonSafely,
+} from "@/lib/ui/vayuClient";
 import { SmogShiftMeters } from "@/components/SmogShiftMeters";
 import { SmogShiftTogglesPanel } from "@/components/SmogShiftTogglesPanel";
 
@@ -74,20 +80,7 @@ export function SmogShiftTab({
           mode: "smogshift_explain",
           message:
             "Explain the direct health and environmental impact of my active SmogShift choices today.",
-          aqiContext: {
-            city: aqiData.city,
-            stationName: aqiData.stationName,
-            measuredAt: aqiData.measuredAt,
-            sourceType: aqiData.sourceType,
-            aqi: aqiData.naqi.aqi,
-            category: aqiData.naqi.category,
-            primaryPollutant: aqiData.naqi.primaryPollutant,
-            pm25: aqiData.pollutants.pm25,
-            pm10: aqiData.pollutants.pm10,
-            bestWindow: aqiData.safeWindow.bestWindow,
-            peakWindow: aqiData.safeWindow.peakWindow,
-            reductionPercent: aqiData.safeWindow.reductionPercent,
-          },
+          aqiContext: buildAqiContext(aqiData),
           profile,
           smogShift: {
             pm25ReductionPercent: result.pm25ReductionPercent,
@@ -100,23 +93,20 @@ export function SmogShiftTab({
         }),
       });
 
-      const data = (await response.json()) as { reply?: string; error?: string };
+      const data = await readJsonSafely<{ reply?: string; error?: string }>(
+        response
+      );
       if (controller.signal.aborted) return;
-      if (!response.ok || !data.reply) {
-        throw new Error(data.error ?? "Could not generate impact explanation.");
+      if (!response.ok || !data?.reply) {
+        throw new Error(
+          data?.error ?? "Could not generate impact explanation."
+        );
       }
       setAiExplanation(data.reply);
     } catch (err) {
-      if (
-        controller.signal.aborted ||
-        (err instanceof Error && err.name === "AbortError")
-      ) {
-        return;
-      }
+      if (isAbortError(err, controller.signal)) return;
       setAiError(
-        err instanceof Error
-          ? err.message
-          : "Unable to load AI explanation right now."
+        getErrorMessage(err, "Unable to load AI explanation right now.")
       );
     } finally {
       if (!controller.signal.aborted) {

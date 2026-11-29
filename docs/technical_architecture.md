@@ -2,28 +2,34 @@
 
 ## 1. System Architecture Overview
 VayuPariwar uses a **Hybrid Deterministic + GenAI Architecture**:
-* **Deterministic TypeScript Engine** handles all safety-critical and quantitative logic: Indian NAQI calculation, 3-hour Safe-Window detection, and SmogShift $\text{PM}_{2.5}$/$\text{CO}_2$ math. Zero LLM hallucinations on numbers.
-* **Probabilistic GenAI Layer (Gemini 2.5 Flash)** handles synthesis, household personalization, indoor hacks, and empathetic multilingual communication, constrained by strict JSON schemas.
+* **Deterministic TypeScript Engine (`src/lib/engine/`)** computes all safety-critical and quantitative values: Indian CPCB NAQI sub-indices, 3-hour waking-hours Safe-Window detection, and SmogShift PM2.5 inhalation reduction (%) & India CO2 avoided (kg/day). Zero LLM hallucinations on numbers.
+* **Schema-Constrained GenAI Layer (`src/lib/ai/`, `gemini-3.1-flash-lite` default, configurable via `GEMINI_MODEL`)** synthesizes role-based family plans, Home Shield indoor hacks, English/Hindi WhatsApp briefings, and context-grounded Copilot answers using native Gemini `responseSchema` + runtime Zod verification.
 
 ```text
-[Next.js Client UI (React + Tailwind + Recharts)]
+[Next.js 15 Client UI (React 19 + Tailwind CSS 4 + Recharts)]
         │
-        ├── GET  /api/aqi?city=pune&lat=...&lon=...
-        │         └── Server Cache (15 min TTL) + IP Rate Limiter (60 req/min)
-        │              ├── Primary: WAQI (Live Indian CPCB Stations)
-        │              └── Secondary/Forecast: Open-Meteo Air Quality API
-        │              └── Deterministic Engine: Indian NAQI + Safe-Window Ranker
+        ├── GET  /api/aqi?city=delhi&lat=...&lon=...
+        │         └── Zod Validation + IP Rate Limiter (60 req/min)
+        │         └── 15-min In-Memory TTL Cache (lat/lon rounded to 2 decimals)
+        │              ├── Primary: WAQI (Live Indian CPCB Stations, 5s AbortController timeout)
+        │              ├── Forecast & Automatic Fallback: Open-Meteo Air Quality API (5s timeout)
+        │              └── Deterministic Engine: naqi.ts + safeWindow.ts
+        │
+        ├── Client-Side Instant Simulator (useMemo)
+        │         └── smogShift.ts (Deterministic PM2.5 Reduction % & India CO2 kg/day)
         │
         ├── POST /api/plan
-        │         └── Zod Validation + IP Rate Limiter
-        │         └── Server Cache (keyed by city + aqiCategory + profileHash)
-        │         └── Gemini 2.5 Flash (Strict JSON responseSchema)
+        │         └── Zod Validation + Shared AI IP Rate Limiter (20 req/min)
+        │         └── 30-min Server Cache (normalized city + station + category + windows + profileHash)
+        │         └── Gemini (gemini-3.1-flash-lite, 15s timeout, JSON responseSchema)
         │
         ├── POST /api/briefing
-        │         └── Zod Validation + Gemini 2.5 Flash (EN / HI WhatsApp Text)
+        │         └── Zod Validation + Shared AI IP Rate Limiter (20 req/min)
+        │         └── Gemini (gemini-3.1-flash-lite, 15s timeout, EN / HI WhatsApp Text)
         │
         └── POST /api/chat
-                  └── Zod Validation + Context-Grounded Gemini 2.5 Flash
+                  └── Zod Validation + Input Sanitization (<=300 chars) + Shared AI IP Rate Limiter (20 req/min)
+                  └── Gemini (gemini-3.1-flash-lite, 15s timeout, Copilot & SmogShift Explainer)
 ```
 
 ---
@@ -31,115 +37,95 @@ VayuPariwar uses a **Hybrid Deterministic + GenAI Architecture**:
 ## 2. Tech Stack
 | Layer | Technology | Rationale |
 | :--- | :--- | :--- |
-| **Framework** | **Next.js 15 (App Router) + TypeScript (`strict: true`)** | Keeps all API keys server-side; clean Vercel deployment. |
-| **Styling & Charts** | **Tailwind CSS + Lucide Icons + Recharts** | Accessible, responsive UI with clean 24-hour bar chart. |
-| **GenAI SDK** | **`@google/genai` (`gemini-2.5-flash`)** | Low latency, native `responseSchema` for guaranteed JSON, generous free tier. |
-| **Validation** | **Zod** | Strict runtime validation for API requests, external API responses, and LLM outputs. |
-| **Testing** | **Vitest + React Testing Library** | Fast unit & component tests for PromptWars automated code audit. |
-| **CI/CD** | **GitHub Actions + Vercel** | Automated `lint`, `typecheck`, and `test` on every push. |
+| **Framework** | **Next.js 15 (App Router, `output: "standalone"`) + React 19 + TypeScript (`strict: true`)** | Server-only API keys, sub-120 kB First Load JS (`114 kB`), clean Cloud Run containerization. |
+| **Styling & Charts** | **Tailwind CSS 4 + Lucide Icons + Recharts** | WCAG 2.1 AA contrast, `prefers-reduced-motion` support, responsive 24-hour PM2.5 timeline. |
+| **GenAI SDK** | **`@google/genai` (`gemini-3.1-flash-lite` default, `GEMINI_MODEL` override)** | Low latency, `systemInstruction` isolation, native `responseSchema` JSON enforcement. |
+| **Validation & Limits** | **Zod + Sliding-Window `IpRateLimiter`** | Runtime validation on all queries, bodies, external APIs, and LLM responses; HTTP `429` + `Retry-After`. |
+| **Testing & Audits** | **Vitest (V8 Coverage) + React Testing Library + `vitest-axe` + Playwright E2E** | Honest full-repo coverage (`src/**/*.{ts,tsx}`), automated WCAG checks, and production E2E verification. |
+| **CI/CD & Hosting** | **GitHub Actions + Docker + Google Cloud Run (`asia-south1`)** | Automated lint, typecheck, coverage-gated Vitest, production build, Playwright E2E, and live smoke checks. |
 
 ---
 
-## 3. Real-Time Data Layer & Fallback Strategy
-All external API calls execute strictly inside Next.js Route Handlers (`src/app/api/aqi/route.ts`).
+## 3. Real-Time Data Layer & Truthful Fallback (`src/app/api/aqi/route.ts`)
+All external air quality calls execute strictly on the server with a **5-second `AbortController` timeout** (`fetchWithTimeout.ts`):
 
-1. **Primary Source (Current Ground Station):**
-   * Query **WAQI API** (aggregates live **CPCB** stations across India) using city coordinates.
-   * Extract `pm25` and `pm10` (converted from US-EPA sub-indices to `µg/m³`), `stationName`, and `measuredAt`. Gaseous pollutants (`no2`, `o3`, `co`) are sourced from Open-Meteo mass concentrations to avoid unit mixing.
-2. **Hourly Forecast & Automatic Fallback:**
-   * Query **Open-Meteo Air Quality API** (free, no key) for the 24-hour hourly `pm2_5` and `pm10` forecast at `(lat, lon)`.
-   * If the primary ground station times out, errors, or returns stale data (>3 hours), automatically fall back to Open-Meteo current readings and set `sourceType: "fallback_model"` so the UI renders a truthful status badge.
-3. **Caching:**
-   * Cache `/api/aqi` responses per `(lat, lon)` rounded to 2 decimal places for **15 minutes** (`900s`) using an in-memory TTL cache.
+1. **Primary Source (`waqiClient.ts`):** Queries WAQI for the nearest CPCB station. Converts US-EPA PM2.5/PM10 sub-indices into `µg/m³` mass concentrations and rejects readings older than **3 hours**. Gaseous pollutants (`NO2`, `O3`, `CO`) are sourced from Open-Meteo mass concentrations (`CO` converted `µg/m³` $\rightarrow$ `mg/m³`) to prevent unit mixing.
+2. **24h Forecast & Automatic Fallback (`openMeteoClient.ts`):** Supplies the 24-hour `Asia/Kolkata` hourly PM2.5/PM10 series. When WAQI is unconfigured, times out, or returns stale data, `/api/aqi` falls back to Open-Meteo current readings with `sourceType: "fallback_model"` and `sourceLabel: "Fallback: Open-Meteo Model"`.
+3. **Total Failure Truthfulness:** If both WAQI and Open-Meteo fail, `/api/aqi` returns HTTP `503` (`AQI_SOURCES_UNAVAILABLE`)—never hardcoded or synthetic AQI numbers.
+4. **Bounded Caching (`cache.ts`):** Valid responses are cached in a bounded (`maxEntries = 200`) in-memory TTL cache for **15 minutes** keyed by `${lat.toFixed(2)},${lon.toFixed(2)}` (with caller-resolved `city` projected on cache hits so geolocation and named-city lookups never leak labels).
 
 ---
 
 ## 4. Deterministic Calculation Engine (`src/lib/engine/`)
-All quantitative logic is implemented as pure, side-effect-free TypeScript functions with comprehensive unit tests:
-
-* **`naqi.ts` (Indian National AQI Calculator):**
-  * Implements official CPCB sub-index breakpoint tables for $\text{PM}_{2.5}$, $\text{PM}_{10}$, $\text{NO}_2$, $\text{O}_3$, and $\text{CO}$.
-  * Returns `{ aqi: number, category: 'Good' | 'Satisfactory' | 'Moderate' | 'Poor' | 'Very Poor' | 'Severe', primaryPollutant: string }`.
-* **`safeWindow.ts` (Safe-Window Detector):**
-  * Scans the 24-hour hourly $\text{PM}_{2.5}$ array using a **3-hour sliding window**.
-  * Identifies `bestWindow` (lowest average $\text{PM}_{2.5}$ during waking hours 06:00–21:00) and `peakWindow` (highest average $\text{PM}_{2.5}$), plus the percentage reduction between them.
-* **`smogShift.ts` (Interactive Impact Simulator):**
-  * Inputs: `(currentPm25, safeWindowPm25, activeToggles, commuteDistanceKm)`.
-  * Outputs:
-    * **$\text{PM}_{2.5}$ Exposure Reduction (%):** Combines N95 filtration (~85–90% outdoor reduction), shifting outdoor exertion from peak to safe-window $\text{PM}_{2.5}$, and indoor source control (exhaust + no incense).
-    * **Daily $\text{CO}_2$ Avoided (kg):** Uses India-specific emission factors (Petrol Car $\approx 0.17\text{ kg CO}_2/\text{km}$, 2-Wheeler $\approx 0.05\text{ kg CO}_2/\text{km}$, Metro/Bus $\approx 0.02\text{ kg CO}_2/\text{km}$).
-  * Runs **client-side** for zero-latency toggle feedback and is passed to Gemini for the plain-English explanation.
+* **`naqi.ts`:** Official CPCB linear interpolation across all 6 categories (`Good` `0–50`, `Satisfactory` `51–100`, `Moderate` `101–200`, `Poor` `201–300`, `Very Poor` `301–400`, `Severe` `401–500`, capped at `500`) for `pm25`, `pm10`, `no2`, `o3`, and `co`, reporting `primaryPollutant` and `dataCompleteness` (`"complete"` when $\ge 3$ pollutants incl. PM2.5 or PM10, else `"partial"`).
+* **`safeWindow.ts`:** 3-hour rolling window scan identifying `bestWindow` within waking hours (`06:00–21:00`, start hours `6..18`) and `peakWindow` across all 24 hours, plus `reductionPercent`.
+* **`smogShift.ts`:** Weighted daily dose model (`0.35` outdoor + `0.25` commute + `0.40` indoor) with multiplicative protective reductions combining safe-window timing, N95 + draft sealing, clean indoor habits, and commute mode exposure factors (capped at `95%`), paired with MoEFCC / India GHG passenger emission factors (`solo_car: 0.17`, `carpool: 0.06`, `two_wheeler: 0.05`, `metro_bus: 0.02`, `wfh: 0.00` kg CO2/km).
 
 ---
 
-## 5. GenAI Orchestration & Prompt Engineering (`src/lib/ai/`)
-* **Strict Grounding:** Every prompt injects the verified JSON from `/api/aqi` and `smogShift.ts`. System instructions explicitly forbid inventing AQI numbers or giving unverified medical prescriptions.
-* **Structured Output (`responseSchema`):** `/api/plan` enforces a strict JSON schema:
-  ```json
-  {
-    "headline": "string",
-    "memberPlans": [
-      { "role": "string", "morning": "string", "afternoon": "string", "evening": "string" }
-    ],
-    "homeShieldHacks": [
-      { "title": "string", "action": "string", "costTier": "Zero-Cost | Low-Cost | Device", "whyItWorks": "string" }
-    ],
-    "impactSummary": "string"
-  }
-  ```
-* **Token Efficiency & Caching:** Cache `/api/plan` responses in memory for 30 minutes keyed by `${city}_${aqiCategory}_${profileHash}` to keep latency low and protect API credits during judging.
-* **Prompt Injection Defense:** Sanitize all free-text inputs in `/api/chat` (max 300 chars, strip control tokens) and separate system instructions from user messages via the SDK's `systemInstruction` parameter.
+## 5. GenAI Orchestration & Security (`src/lib/ai/`, `src/lib/validation/`)
+* **System Guardrails (`prompts.ts`):** Passed via `@google/genai`'s `systemInstruction` parameter; forbids inventing AQI values or issuing medical prescriptions, and isolates free-text questions inside `<user_query>` tags.
+* **Structured Schemas (`ai/schemas.ts`, `validation/schemas.ts`):** Enforces `responseMimeType: "application/json"` + `responseSchema`, followed by Zod `safeParse` validation and a **15-second timeout** (`withTimeout`).
+* **Normalized Plan Cache:** `/api/plan` caches validated plans for **30 minutes** keyed by normalized city, station name, NAQI category, safe/peak window hours, and canonical household profile hash (`X-Cache: HIT | MISS`).
+* **Input Sanitization & Rate Limiting:** `sanitizeUserText` strips ASCII control characters, zero-width & bidi-override tokens, `<|...|>` delimiters, role tags, and triple backticks (`<= 300` chars). `aqiRateLimiter` enforces `60 req/min/IP`; `aiRateLimiter` enforces `20 req/min/IP` across `/api/plan`, `/api/briefing`, and `/api/chat` (`maxTrackedIps = 1000`, `HTTP 429` + `Retry-After`).
+* **HTTP Security Headers & Error Masking (`next.config.ts`, `httpError.ts`):** `poweredByHeader: false`, `Strict-Transport-Security`, `Permissions-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Content-Security-Policy` (including `object-src 'none'`), `Cache-Control: no-store, max-age=0` on `/api/*`, and masked 502/503 error envelopes.
 
 ---
 
 ## 6. Repository Structure
 ```text
 vayupariwar/
-├── .github/workflows/ci.yml       # Runs lint, tsc --noEmit, npm test, npm run build
-├── docs/
-│   ├── product_architecture.md
-│   └── technical_architecture.md
+├── .github/
+│   ├── ISSUE_TEMPLATE/                # Bug report & feature request templates
+│   ├── workflows/ci.yml               # Lint, tsc, Vitest coverage, build & Playwright E2E
+│   ├── dependabot.yml                 # Weekly npm & GitHub Actions dependency checks
+│   └── pull_request_template.md
+├── docs/                              # Architecture reference copies
+├── scripts/
+│   └── smoke.mjs                      # Live Cloud Run / production HTTP smoke test
 ├── src/
 │   ├── app/
 │   │   ├── api/
-│   │   │   ├── aqi/route.ts       # Live CPCB/WAQI + Open-Meteo fallback
-│   │   │   ├── plan/route.ts      # Structured Gemini family plan
-│   │   │   ├── briefing/route.ts  # EN/HI WhatsApp briefing generator
-│   │   │   └── chat/route.ts      # Context-grounded follow-up copilot
-│   │   ├── layout.tsx             # Semantic landmarks + metadata
-│   │   └── page.tsx               # Main 3-tab shell
+│   │   │   ├── aqi/route.ts           # Live CPCB/WAQI + Open-Meteo fallback (60 req/min)
+│   │   │   ├── plan/route.ts          # Cached Gemini Safe-Window Family Plan (20 req/min)
+│   │   │   ├── briefing/route.ts      # EN/HI WhatsApp briefing generator (20 req/min)
+│   │   │   └── chat/route.ts          # Sanitized Copilot & SmogShift explainer (20 req/min)
+│   │   ├── globals.css                # Tailwind CSS 4 + prefers-reduced-motion rules
+│   │   ├── layout.tsx                 # Root HTML metadata & layout
+│   │   └── page.tsx                   # Accessible 3-tab client shell & dynamic imports
 │   ├── components/
-│   │   ├── TopContextBar.tsx      # City selector, truthful AQI badge, profile pills
-│   │   ├── SafeWindowChart.tsx    # Recharts 24h timeline
-│   │   ├── FamilyPlanTab.tsx      # Role cards + Home Shield hacks
-│   │   ├── SmogShiftTab.tsx       # Interactive toggles + impact meters
-│   │   └── BriefingChatTab.tsx    # WhatsApp card + Copilot drawer
+│   │   ├── AqiStatusPill.tsx          # Color + icon + text NAQI pill & station timestamp
+│   │   ├── BriefingChatTab.tsx        # Tab 3 container with memoized grounding context
+│   │   ├── FamilyCopilotCard.tsx      # Grounded Q&A chat card (<=300 chars)
+│   │   ├── FamilyPlanTab.tsx          # Tab 1 role action cards & Home Shield hacks
+│   │   ├── HouseholdProfileEditor.tsx # Multi-generational household toggle pills
+│   │   ├── SafeWindowChart.tsx        # Recharts 24-hour PM2.5 timeline
+│   │   ├── SmogShiftMeters.tsx        # Instant PM2.5 (%) & CO2 (kg/day) meters
+│   │   ├── SmogShiftTab.tsx           # Tab 2 simulator + AI impact explainer
+│   │   ├── SmogShiftTogglesPanel.tsx  # Commute, timing, indoor & N95 controls
+│   │   ├── TopContextBar.tsx          # Header, city selector, geolocation & profile bar
+│   │   └── WhatsAppBriefingCard.tsx   # EN/HI WhatsApp generator (lang="hi") & copy fallback
+│   ├── hooks/
+│   │   └── useVayuPariwar.ts          # Client state, AbortController orchestration & tab keys
 │   ├── lib/
-│   │   ├── aqi/                   # External API clients + TTL cache
-│   │   ├── engine/                # Pure deterministic math (naqi, safeWindow, smogShift)
-│   │   ├── ai/                    # Gemini client, prompts, responseSchemas
-│   │   └── validation/            # Zod schemas + IP rate limiter
-│   └── types/                     # Shared TypeScript interfaces
+│   │   ├── ai/                        # gemini.ts, httpError.ts, prompts.ts, schemas.ts
+│   │   ├── aqi/                       # cache.ts, cities.ts, clients.ts, fetchWithTimeout.ts, openMeteoClient.ts, waqiClient.ts
+│   │   ├── engine/                    # naqi.ts, safeWindow.ts, smogShift.ts
+│   │   ├── ui/                        # severity.ts, vayuClient.ts
+│   │   └── validation/                # rateLimit.ts, schemas.ts
+│   └── types/
+│       └── index.ts                   # Shared strict TypeScript domain types
 ├── tests/
-│   ├── engine/                    # Unit tests for NAQI, SafeWindow, SmogShift
-│   ├── api/                       # Fallback & Zod validation tests
-│   └── components/                # Accessibility & rendering tests
-├── next.config.ts                 # Security headers (CSP, X-Frame-Options)
-├── .env.example                   # Documented env vars (no real keys)
-└── README.md                      # Architecture diagram, prompt flow, setup
+│   ├── ai/gemini.test.ts              # Gemini error classification, timeouts & JSON parsing
+│   ├── api/                           # aqi.test.ts & aiRoutes.test.ts (400/429/503/cache)
+│   ├── components/                    # ui.test.tsx & controlsAndStates.test.tsx (+ vitest-axe)
+│   ├── e2e/app.spec.ts                # Playwright E2E suite against production build
+│   ├── engine/                        # naqi.test.ts, safeWindow.test.ts, smogShift.test.ts
+│   ├── hooks/useVayuPariwar.test.ts   # Hook load, AbortController race, profile & retry tests
+│   └── setup.ts                       # Vitest + jest-dom + vitest-axe test setup
+├── Dockerfile                         # Multi-stage Node 22 Alpine standalone container
+├── next.config.ts                     # Security headers & standalone build config
+├── playwright.config.ts               # Deterministic Chromium E2E configuration
+├── vitest.config.ts                   # Full-repo V8 coverage & threshold config
+└── README.md
 ```
-
----
-
-## 7. Coding Standards & PromptWars Audit Compliance
-* **Security:**
-  * Zero client-side API keys (`GEMINI_API_KEY`, `WAQI_TOKEN` strictly server-side).
-  * Zod validation on every `POST` body and `GET` query param.
-  * In-memory IP rate limiting (20 AI requests/min) on `/api/plan`, `/api/briefing`, and `/api/chat`.
-  * Security headers in `next.config.ts` (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Content-Security-Policy`, and `Cache-Control: no-store` on `/api/*`).
-* **Code Quality:**
-  * TypeScript `strict: true`, ESLint (`next/core-web-vitals` + `next/typescript`), zero `any` types, explicit structured error handling.
-* **Testing:**
-  * Minimum 15+ unit/component tests covering CPCB NAQI edge cases, API fallback triggering, SmogShift math, and UI accessibility roles.
-* **Accessibility:**
-  * Native `<button>` elements with `aria-pressed` / `role="tab"`, `aria-selected`, `aria-live="polite"`, and WCAG AA color contrast.

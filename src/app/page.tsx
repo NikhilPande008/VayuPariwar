@@ -82,7 +82,11 @@ export default function HomePage() {
         onProfileChange={setProfile}
       />
 
-      <main id="main-content" className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto max-w-5xl px-4 py-6 focus:outline-none sm:px-6"
+      >
         {/* 3-Tab Accessible Navigation */}
         <nav aria-label="Primary sections" className="mb-6">
           <div
@@ -173,6 +177,8 @@ export default function HomePage() {
             id={`panel-${activeTab}`}
             role="tabpanel"
             aria-labelledby={`tab-${activeTab}`}
+            tabIndex={0}
+            className="focus-visible:rounded-2xl focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:outline-none"
           >
             {activeTab === "plan" && (
               <FamilyPlanTab
@@ -186,6 +192,7 @@ export default function HomePage() {
 
             {activeTab === "smogshift" && (
               <SmogShiftTab
+                key={aqiData.city}
                 aqiData={aqiData}
                 profile={profile}
                 toggles={toggles}
@@ -197,6 +204,7 @@ export default function HomePage() {
 
             {activeTab === "briefing" && (
               <BriefingChatTab
+                key={aqiData.city}
                 aqiData={aqiData}
                 profile={profile}
                 toggles={toggles}

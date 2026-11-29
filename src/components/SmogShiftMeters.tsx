@@ -32,7 +32,7 @@ export function SmogShiftMeters({
             <ShieldCheck className="h-4 w-4 text-teal-700" aria-hidden="true" />
             Personal PM2.5 Inhalation Reduced
           </span>
-          <span className="text-xs font-medium text-slate-500">
+          <span className="text-xs font-medium text-slate-600">
             Deterministic
           </span>
         </div>
@@ -74,7 +74,7 @@ export function SmogShiftMeters({
             <Leaf className="h-4 w-4 text-emerald-700" aria-hidden="true" />
             Community CO2 Avoided
           </span>
-          <span className="text-xs font-medium text-slate-500">
+          <span className="text-xs font-medium text-slate-600">
             India GHG Factors
           </span>
         </div>

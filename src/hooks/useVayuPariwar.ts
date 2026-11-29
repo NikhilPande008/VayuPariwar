@@ -5,50 +5,31 @@
  */
 "use client";
 
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-} from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type {
   AqiApiResponse,
   FamilyPlanResponse,
   HouseholdProfile,
   SmogShiftToggles,
 } from "@/types";
+import {
+  DEFAULT_PROFILE,
+  DEFAULT_TOGGLES,
+  VAYU_TABS,
+  getErrorMessage,
+  getNextTabIndex,
+  isAbortError,
+  requestFamilyPlan,
+  requestLiveAqi,
+  type TabId,
+} from "@/lib/ui/vayuClient";
 
-export type TabId = "plan" | "smogshift" | "briefing";
-
-export const VAYU_TABS: readonly { id: TabId; label: string }[] = [
-  { id: "plan", label: "Safe-Window Family Plan" },
-  { id: "smogshift", label: "SmogShift Simulator" },
-  { id: "briefing", label: "Family Briefing & Copilot" },
-];
-
-const DEFAULT_PROFILE: HouseholdProfile = {
-  members: ["commuter", "child", "senior"],
-  commuteMode: "solo_car",
-  hasHepaPurifier: false,
-  kitchenSetup: "gas_no_chimney",
-  flatExposure: "roadside_low",
-};
-
-const DEFAULT_TOGGLES: SmogShiftToggles = {
-  baselineCommute: "solo_car",
-  selectedCommute: "solo_car",
-  shiftToSafeWindow: false,
-  indoorHabits: false,
-  personalProtection: false,
-};
+export { VAYU_TABS, type TabId };
 
 export function useVayuPariwar() {
   const [activeTab, setActiveTab] = useState<TabId>("plan");
   const [selectedCityId, setSelectedCityId] = useState<string>("delhi");
-  const [geoCoords, setGeoCoords] = useState<{ lat: number; lon: number } | null>(
-    null
-  );
+  const [geoCoords, setGeoCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [geoLoading, setGeoLoading] = useState(false);
 
   const [aqiData, setAqiData] = useState<AqiApiResponse | null>(null);
@@ -66,6 +47,13 @@ export function useVayuPariwar() {
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const retryAqiAbortRef = useRef<AbortController | null>(null);
   const retryPlanAbortRef = useRef<AbortController | null>(null);
+  const geoRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      geoRequestIdRef.current += 1;
+    };
+  }, []);
 
   const fetchAqi = useCallback(
     async (
@@ -77,41 +65,19 @@ export function useVayuPariwar() {
       setAqiError(null);
       setAqiData(null);
       setPlan(null);
+      setPlanError(null);
       try {
-        const query =
-          cityId === "geo" && coords
-            ? `lat=${coords.lat}&lon=${coords.lon}&city=Current%20Location`
-            : `city=${encodeURIComponent(cityId)}`;
-
-        const res = await fetch(`/api/aqi?${query}`, {
-          cache: "no-store",
-          signal,
-        });
-        const json = (await res.json()) as AqiApiResponse & { error?: string };
+        const data = await requestLiveAqi(cityId, coords, signal);
         if (signal?.aborted) return;
-        if (!res.ok) {
-          throw new Error(
-            json.error ?? "Failed to fetch live air quality readings."
-          );
-        }
-        setAqiData(json);
+        setAqiData(data);
       } catch (err) {
-        if (
-          signal?.aborted ||
-          (err instanceof Error && err.name === "AbortError")
-        ) {
-          return;
-        }
+        if (isAbortError(err, signal)) return;
         setAqiData(null);
         setAqiError(
-          err instanceof Error
-            ? err.message
-            : "Live air quality data is currently unreachable."
+          getErrorMessage(err, "Live air quality data is currently unreachable.")
         );
       } finally {
-        if (!signal?.aborted) {
-          setAqiLoading(false);
-        }
+        if (!signal?.aborted) setAqiLoading(false);
       }
     },
     []
@@ -126,55 +92,15 @@ export function useVayuPariwar() {
       setPlanLoading(true);
       setPlanError(null);
       try {
-        const res = await fetch("/api/plan", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          signal,
-          body: JSON.stringify({
-            aqiContext: {
-              city: currentAqi.city,
-              stationName: currentAqi.stationName,
-              measuredAt: currentAqi.measuredAt,
-              sourceType: currentAqi.sourceType,
-              aqi: currentAqi.naqi.aqi,
-              category: currentAqi.naqi.category,
-              primaryPollutant: currentAqi.naqi.primaryPollutant,
-              pm25: currentAqi.pollutants.pm25,
-              pm10: currentAqi.pollutants.pm10,
-              bestWindow: currentAqi.safeWindow.bestWindow,
-              peakWindow: currentAqi.safeWindow.peakWindow,
-              reductionPercent: currentAqi.safeWindow.reductionPercent,
-            },
-            profile: currentProfile,
-          }),
-        });
-        const json = (await res.json()) as FamilyPlanResponse & {
-          error?: string;
-        };
+        const data = await requestFamilyPlan(currentAqi, currentProfile, signal);
         if (signal?.aborted) return;
-        if (!res.ok) {
-          throw new Error(
-            json.error ?? "Unable to generate personalized family plan."
-          );
-        }
-        setPlan(json);
+        setPlan(data);
       } catch (err) {
-        if (
-          signal?.aborted ||
-          (err instanceof Error && err.name === "AbortError")
-        ) {
-          return;
-        }
+        if (isAbortError(err, signal)) return;
         setPlan(null);
-        setPlanError(
-          err instanceof Error
-            ? err.message
-            : "Could not load personalized AI plan."
-        );
+        setPlanError(getErrorMessage(err, "Could not load personalized AI plan."));
       } finally {
-        if (!signal?.aborted) {
-          setPlanLoading(false);
-        }
+        if (!signal?.aborted) setPlanLoading(false);
       }
     },
     []
@@ -217,6 +143,8 @@ export function useVayuPariwar() {
   };
 
   const handleSelectCity = (cityId: string) => {
+    geoRequestIdRef.current += 1;
+    setGeoLoading(false);
     setGeoCoords(null);
     setSelectedCityId(cityId);
   };
@@ -226,17 +154,17 @@ export function useVayuPariwar() {
       setAqiError("Geolocation is not supported in this browser.");
       return;
     }
+    const reqId = ++geoRequestIdRef.current;
     setGeoLoading(true);
     navigator.geolocation.getCurrentPosition(
       (position) => {
+        if (reqId !== geoRequestIdRef.current) return;
         setGeoLoading(false);
-        setGeoCoords({
-          lat: position.coords.latitude,
-          lon: position.coords.longitude,
-        });
+        setGeoCoords({ lat: position.coords.latitude, lon: position.coords.longitude });
         setSelectedCityId("geo");
       },
       () => {
+        if (reqId !== geoRequestIdRef.current) return;
         setGeoLoading(false);
         setAqiError(
           "Location permission was denied. Please choose a city from the dropdown."
@@ -246,21 +174,8 @@ export function useVayuPariwar() {
     );
   };
 
-  const handleTabKeyDown = (
-    e: KeyboardEvent<HTMLButtonElement>,
-    index: number
-  ) => {
-    let nextIndex: number | null = null;
-    if (e.key === "ArrowRight") {
-      nextIndex = (index + 1) % VAYU_TABS.length;
-    } else if (e.key === "ArrowLeft") {
-      nextIndex = (index - 1 + VAYU_TABS.length) % VAYU_TABS.length;
-    } else if (e.key === "Home") {
-      nextIndex = 0;
-    } else if (e.key === "End") {
-      nextIndex = VAYU_TABS.length - 1;
-    }
-
+  const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const nextIndex = getNextTabIndex(e.key, index, VAYU_TABS.length);
     if (nextIndex !== null) {
       e.preventDefault();
       const nextTab = VAYU_TABS[nextIndex];

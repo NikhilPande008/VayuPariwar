@@ -10,7 +10,9 @@ declare module "vitest" {
   interface Assertion<T> extends AxeMatchers {
     _typeBrand?: T;
   }
-  interface AsymmetricMatchersContaining extends AxeMatchers {}
+  interface AsymmetricMatchersContaining extends AxeMatchers {
+    _asymmetricBrand?: unknown;
+  }
 }
 
 if (typeof globalThis.ResizeObserver === "undefined") {

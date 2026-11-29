@@ -6,6 +6,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, RefreshCw, Share2 } from "lucide-react";
+import {
+  getErrorMessage,
+  isAbortError,
+  readJsonSafely,
+} from "@/lib/ui/vayuClient";
 import type {
   AqiContextInput,
   SmogShiftSummaryInput,
@@ -43,14 +48,24 @@ export function WhatsAppBriefingCard({
   sharedContext,
 }: WhatsAppBriefingCardProps) {
   const [language, setLanguage] = useState<"en" | "hi">("en");
+  const [briefingLang, setBriefingLang] = useState<"en" | "hi">("en");
   const [briefingText, setBriefingText] = useState<string | null>(null);
   const [briefingLoading, setBriefingLoading] = useState(false);
   const [briefingError, setBriefingError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [copyStatusMessage, setCopyStatusMessage] = useState<string>("");
   const abortRef = useRef<AbortController | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    },
+    []
+  );
 
   const handleGenerateBriefing = async (lang: "en" | "hi" = language) => {
     abortRef.current?.abort();
@@ -72,40 +87,38 @@ export function WhatsAppBriefingCard({
         }),
       });
 
-      const data = (await response.json()) as {
+      const data = await readJsonSafely<{
         message?: string;
         error?: string;
-      };
+      }>(response);
       if (controller.signal.aborted) return;
-      if (!response.ok || !data.message) {
-        throw new Error(data.error ?? "Unable to generate WhatsApp briefing.");
+      if (!response.ok || !data?.message) {
+        throw new Error(
+          data?.error ?? "Unable to generate WhatsApp briefing."
+        );
       }
+      setBriefingLang(lang);
       setBriefingText(data.message);
     } catch (err) {
-      if (
-        controller.signal.aborted ||
-        (err instanceof Error && err.name === "AbortError")
-      ) {
-        return;
-      }
+      if (isAbortError(err, controller.signal)) return;
       setBriefingError(
-        err instanceof Error
-          ? err.message
-          : "Failed to generate family briefing."
+        getErrorMessage(err, "Failed to generate family briefing.")
       );
     } finally {
-      if (!controller.signal.aborted) {
-        setBriefingLoading(false);
-      }
+      if (!controller.signal.aborted) setBriefingLoading(false);
     }
   };
 
   const announceCopied = () => {
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+    }
     setCopied(true);
     setCopyStatusMessage("Briefing copied to clipboard.");
-    setTimeout(() => {
+    copyTimerRef.current = setTimeout(() => {
       setCopied(false);
       setCopyStatusMessage("");
+      copyTimerRef.current = null;
     }, 2500);
   };
 
@@ -174,7 +187,7 @@ export function WhatsAppBriefingCard({
                 : "text-slate-700 hover:bg-slate-200/60"
             }`}
           >
-            हिन्दी (Hindi)
+            <span lang="hi">हिन्दी</span> (Hindi)
           </button>
         </div>
       </div>
@@ -233,13 +246,13 @@ export function WhatsAppBriefingCard({
           </p>
         ) : briefingText ? (
           <div
-            lang={language === "hi" ? "hi" : "en"}
+            lang={briefingLang}
             className="whitespace-pre-wrap rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 text-sm leading-relaxed text-slate-900"
           >
             {briefingText}
           </div>
         ) : (
-          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-500">
+          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-600">
             Click <strong>Generate</strong> to create a ready-to-share WhatsApp
             message grounded in {city}&apos;s live station data.
           </div>

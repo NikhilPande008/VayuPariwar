@@ -14,11 +14,21 @@ const BASELINE_TOGGLES: SmogShiftToggles = {
 };
 
 describe("smogShift — Deterministic Impact Simulator", () => {
-  it("returns 0% PM2.5 reduction and 0 kg CO2 avoided when all toggles are disabled", () => {
+  it("returns 0% PM2.5 reduction and 0 kg CO2 avoided when all toggles are disabled or currentPm25 is 0", () => {
     const result = calculateSmogShift(200, 90, BASELINE_TOGGLES, 20);
     expect(result.pm25ReductionPercent).toBe(0);
     expect(result.co2AvoidedKgPerDay).toBe(0);
     expect(result.estimatedBaselinePm25).toBe(result.estimatedProtectedPm25);
+
+    const zeroAir = calculateSmogShift(
+      0,
+      0,
+      { ...BASELINE_TOGGLES, selectedCommute: "metro_bus", personalProtection: true },
+      20
+    );
+    expect(zeroAir.pm25ReductionPercent).toBe(0);
+    expect(zeroAir.co2AvoidedKgPerDay).toBe(3);
+    expect(zeroAir.estimatedBaselinePm25).toBe(0);
   });
 
   it("handles zero-km commute (WFH) cleanly with 0 kg CO2 and zero NaN", () => {

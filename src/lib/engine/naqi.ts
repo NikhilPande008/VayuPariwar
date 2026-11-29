@@ -146,7 +146,7 @@ export function calculateSubIndex(
 /**
  * Safe, non-throwing Indian NAQI calculation returning a typed outcome.
  * Sanitizes flaky sensor values (null, undefined, NaN, negative) and flags
- * dataCompleteness as "partial" when fewer than 3 valid pollutants are present.
+ * dataCompleteness as "complete" only when >= 3 valid pollutants (including PM2.5 or PM10) are present.
  */
 export function calculateNaqiSafe(readings: PollutantReadings): NaqiOutcome {
   const subIndices: Partial<Record<PollutantKey, number>> = {};
@@ -187,8 +187,10 @@ export function calculateNaqiSafe(readings: PollutantReadings): NaqiOutcome {
     };
   }
 
+  const hasParticulate =
+    subIndices.pm25 !== undefined || subIndices.pm10 !== undefined;
   const dataCompleteness: DataCompleteness =
-    validPollutantCount < 3 ? "partial" : "complete";
+    validPollutantCount >= 3 && hasParticulate ? "complete" : "partial";
 
   return {
     ok: true,
